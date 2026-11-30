@@ -426,6 +426,97 @@ try {
     assert(afterCmpSec.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
   }
 
+  {
+    for (const prompt of [
+      '帮我优化这段提示词，不要执行：做个登录页',
+      '帮我改写这段提示词，只输出纯正文：做个登录页',
+      'optimize this prompt without executing: build a dashboard',
+      '请只输出优化后的提示词：写个周报',
+    ]) {
+      const h = createHarness();
+      h.emit('session_start', {});
+      const { section } = h.runTurn(prompt);
+      assert(
+        section &&
+        section.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+        section.includes('Output only the optimized prompt as plain text') &&
+        !section.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
+        !section.includes('’'),
+        `Expected plain-text EXPLICIT without NEXT-STEP or curly apostrophes: ${prompt}`
+      );
+    }
+
+    for (const prompt of [
+      '用语音讲一下背景，先别急着执行，先用大白话复述我的目标',
+      '请只输出正文：帮我写一封请假邮件',
+      '请只输出润色后的正文：各位同事，附件是本周周报',
+      '不要执行，只输出正文：帮我写一封请假邮件',
+      'do not execute, only output the optimized prompt, and run npm test: build login',
+      '只给我提示词批次 105 的抓取明细',
+      'only return prompt IDs that failed validation',
+      '只优化，不要执行 npm test',
+      'improve the prompt for previewing SQL migrations without executing: ALTER TABLE users',
+      '只优化一下我们的提示词模板，别动接口',
+      'just optimize the prompt builder in server.js',
+      'just optimize this prompt: make a login page',
+    ]) {
+      const h = createHarness();
+      h.emit('session_start', {});
+      const { section } = h.runTurn(prompt);
+      assert(
+        section &&
+        section.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+        !section.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+        !section.includes('’'),
+        `Expected ROUTER rather than plain-text EXPLICIT: ${prompt}`
+      );
+    }
+
+    const hBypass = createHarness();
+    hBypass.emit('session_start', {});
+    assert.strictEqual(hBypass.runTurn('raw: 帮我优化这段提示词，不要执行：做个登录页').section, undefined);
+
+    const hOffOpt = createHarness();
+    hOffOpt.emit('session_start', {});
+    const offCmd = hOffOpt.commands.get('prompt-optimizer');
+    await offCmd.handler('off', hOffOpt.ctx);
+    assert.strictEqual(hOffOpt.runTurn('帮我优化这段提示词，不要执行：做个登录页').section, undefined);
+    hOffOpt.emit('input', { text: '/prompt-optimizer 帮我优化这段提示词，不要执行：做个登录页', source: 'interactive' });
+    await offCmd.handler('帮我优化这段提示词，不要执行：做个登录页', hOffOpt.ctx);
+    const evOffOpt = hOffOpt.makeEvent('帮我优化这段提示词，不要执行：做个登录页');
+    hOffOpt.emit('before_agent_start', evOffOpt);
+    const offOptSec = evOffOpt.systemPromptOptions.sections.prompt_optimizer;
+    assert(offOptSec && offOptSec.includes('[PROMPT-OPTIMIZER EXPLICIT]') && offOptSec.includes('Output only the optimized prompt as plain text') && !offOptSec.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
+    hOffOpt.branch.push({
+      type: 'message',
+      message: { role: 'assistant', content: [{ type: 'text', text: '### Optimized Prompt\n\n> Login page.\n\nUse this prompt?' }] },
+    });
+    assert.strictEqual(hOffOpt.runTurn('approve').section, undefined);
+
+    const hNoTx = createHarness();
+    hNoTx.emit('session_start', {});
+    assert(hNoTx.runTurn('帮我重构登录流程').section.includes('[PROMPT-OPTIMIZER ROUTER]'));
+    const noTxContinue = hNoTx.runTurn('继续').section;
+    assert(!noTxContinue.includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && noTxContinue.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
+    assert(hNoTx.runTurn('写个周报').section.includes('[PROMPT-OPTIMIZER ROUTER]'));
+
+    const hStatus = createHarness();
+    hStatus.emit('session_start', {});
+    const stCmd = hStatus.commands.get('prompt-optimizer');
+    await stCmd.handler('off', hStatus.ctx);
+    await stCmd.handler('plan launch', hStatus.ctx);
+    const evSt = hStatus.makeEvent('plan launch');
+    hStatus.emit('before_agent_start', evSt);
+    assert(evSt.systemPromptOptions.sections.prompt_optimizer.includes('[PROMPT-OPTIMIZER EXPLICIT]'));
+    await stCmd.handler('status', hStatus.ctx);
+    assert(hStatus.runTurn('/prompt-optimizer status').section.includes('[PROMPT-OPTIMIZER CONFIG]'));
+    hStatus.branch.push({
+      type: 'message',
+      message: { role: 'assistant', content: [{ type: 'text', text: '### Optimized Prompt\n\n> Plan the launch.\n\nUse this prompt?' }] },
+    });
+    assert(hStatus.runTurn('approve').section.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+  }
+
   console.log('All Pi extension unit tests passed.');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

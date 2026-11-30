@@ -294,6 +294,79 @@ try {
   const afterBigUser = context('claude', { session_id: 's-big-user-row', transcript_path: bigUserTx, prompt: 'approve with screenshot' });
   assert(afterBigUser.startsWith('[PROMPT-OPTIMIZER PENDING-REPLY]'));
 
+  for (const host of ['claude', 'codex']) {
+    for (const [idx, prompt] of [
+      '帮我优化这段提示词，不要执行：做个登录页',
+      '帮我改写这段提示词，只输出纯正文：做个登录页',
+      'optimize this prompt without executing: build a dashboard',
+      '请只输出优化后的提示词：写个周报',
+    ].entries()) {
+      const optOnly = context(host, { session_id: `s-opt-${host}-${idx}`, prompt });
+      assert(
+        optOnly.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+        optOnly.includes('Output only the optimized prompt as plain text') &&
+        !optOnly.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
+        !optOnly.includes('’'),
+        `${host} optimize-only ${idx}`
+      );
+    }
+
+    for (const [idx, prompt] of [
+      '用语音讲一下背景，先别急着执行，先用大白话复述我的目标',
+      '请只输出正文：帮我写一封请假邮件',
+      '请只输出润色后的正文：各位同事，附件是本周周报',
+      '不要执行，只输出正文：帮我写一封请假邮件',
+      'do not execute, only output the optimized prompt, and run npm test: build login',
+      '只给我提示词批次 105 的抓取明细',
+      'only return prompt IDs that failed validation',
+      '只优化，不要执行 npm test',
+      'improve the prompt for previewing SQL migrations without executing: ALTER TABLE users',
+      '只优化一下我们的提示词模板，别动接口',
+      'just optimize the prompt builder in server.js',
+      'just optimize this prompt: make a login page',
+    ].entries()) {
+      const neg = context(host, { session_id: `s-neg-${host}-${idx}`, prompt });
+      assert(
+        neg.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+        !neg.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+        !neg.includes('’'),
+        `${host} negative guard ${idx}`
+      );
+    }
+
+    assert.strictEqual(run(host, { session_id: `s-raw-opt-${host}`, prompt: 'raw: 帮我优化这段提示词，不要执行：做个登录页' }), '');
+    context(host, { session_id: `s-off-opt-${host}`, prompt: '/prompt-optimizer off' });
+    assert.strictEqual(run(host, { session_id: `s-off-opt-${host}`, prompt: '帮我优化这段提示词，不要执行：做个登录页' }), '');
+    const explicitOff = context(host, { session_id: `s-off-opt-${host}`, prompt: '/prompt-optimizer 帮我优化这段提示词，不要执行：做个登录页' });
+    assert(explicitOff.includes('[PROMPT-OPTIMIZER EXPLICIT]') && explicitOff.includes('Output only the optimized prompt as plain text') && !explicitOff.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
+  }
+
+  context('claude', { session_id: 's-claude-no-tx', prompt: '/prompt-optimizer next on' });
+  assert(context('claude', { session_id: 's-claude-no-tx', prompt: 'make a deck' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
+  assert.strictEqual(run('claude', { session_id: 's-claude-no-tx', prompt: '同意' }), '');
+  const claudeNoTxContinue = context('claude', { session_id: 's-claude-no-tx', prompt: '继续' });
+  assert(!claudeNoTxContinue.includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && claudeNoTxContinue.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
+  assert(context('claude', { session_id: 's-claude-no-tx', prompt: '帮我写个周报' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
+
+  assert(context('codex', { session_id: 's-codex-norm', turn_id: 't1', prompt: 'make a deck' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
+  assert.strictEqual(run('codex', { session_id: 's-codex-norm', hook_event_name: 'Stop', turn_id: 't1', last_assistant_message: 'Done, built the deck.' }), '');
+  const codexAfterNormal = context('codex', { session_id: 's-codex-norm', turn_id: 't2', prompt: 'write unit tests' });
+  assert(codexAfterNormal.includes('[PROMPT-OPTIMIZER ROUTER]') && !codexAfterNormal.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+
+  assert(context('codex', { session_id: 's-codex-conf', turn_id: 't1', prompt: 'make a deck' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
+  assert.strictEqual(run('codex', { session_id: 's-codex-conf', hook_event_name: 'Stop', turn_id: 't1', last_assistant_message: '### Optimized Prompt\n\n> Build a clean deck.\n\nUse this prompt?' }), '');
+  assert(context('codex', { session_id: 's-codex-conf', turn_id: 't2', prompt: 'approve' }).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+
+  context('codex', { session_id: 's-codex-keep', prompt: '/prompt-optimizer off' });
+  assert(context('codex', { session_id: 's-codex-keep', turn_id: 't1', prompt: '/prompt-optimizer make a deck' }).includes('[PROMPT-OPTIMIZER EXPLICIT]'));
+  assert.strictEqual(run('codex', { session_id: 's-codex-keep', hook_event_name: 'Stop', turn_id: 't1', last_assistant_message: '### Optimized Prompt\n\n> Make a deck.\n\nUse this prompt?' }), '');
+  assert(context('codex', { session_id: 's-codex-keep', turn_id: 't1b', prompt: '/prompt-optimizer status' }).includes('[PROMPT-OPTIMIZER CONFIG]'));
+  assert.strictEqual(run('codex', { session_id: 's-codex-keep', turn_id: 't1c', prompt: 'A1: 选第一个' }), '');
+  assert.strictEqual(run('codex', { session_id: 's-codex-keep', turn_id: 't1d', prompt: '<send_user_message_question_reply> [{"questionItem":"1"}]' }), '');
+  assert(context('codex', { session_id: 's-codex-keep', turn_id: 't2', prompt: 'approve' }).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+  assert.strictEqual(run('codex', { session_id: 's-codex-keep', hook_event_name: 'Stop', turn_id: 't2', last_assistant_message: 'Deck finalized.' }), '');
+  assert.strictEqual(run('codex', { session_id: 's-codex-keep', turn_id: 't3', prompt: 'make another deck' }), '');
+
   console.log('All cross-host (Claude Code / Codex) hook tests passed.');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

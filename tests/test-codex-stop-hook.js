@@ -95,3 +95,36 @@ test('does not intervene in rewrites, blocked handoffs, other hosts or a resumed
   submit('continued');
   assert.equal(finish('continued', emptyResult, { stop_hook_active: true }), null);
 });
+
+test('tracks confirmed optimizer prompts across Stop and preserves state across status and A1 answers', () => {
+  submit('stop-normal', { turn_id: 't1', prompt: 'make a deck' });
+  assert.equal(finish('stop-normal', 'Built the deck.', { turn_id: 't1' }), null);
+  const afterNormal = submit('stop-normal', { turn_id: 't2', prompt: 'write unit tests' });
+  assert.match(afterNormal.hookSpecificOutput.additionalContext, /\[PROMPT-OPTIMIZER ROUTER\]/);
+  assert.doesNotMatch(afterNormal.hookSpecificOutput.additionalContext, /\[PROMPT-OPTIMIZER PENDING-REPLY\]/);
+
+  submit('stop-confirmed', { turn_id: 't1', prompt: 'make a deck' });
+  assert.equal(finish('stop-confirmed', '### Optimized Prompt\n\n> Draft deck.\n\nUse this prompt?', { turn_id: 't1' }), null);
+  const afterConfirmed = submit('stop-confirmed', { turn_id: 't2', prompt: 'approve' });
+  assert.match(afterConfirmed.hookSpecificOutput.additionalContext, /\[PROMPT-OPTIMIZER PENDING-REPLY\]/);
+
+  submit('stop-off-keep', { turn_id: 't0', prompt: '/prompt-optimizer off' });
+  assert.match(submit('stop-off-keep', { turn_id: 't1', prompt: '/prompt-optimizer make a deck' }).hookSpecificOutput.additionalContext, /\[PROMPT-OPTIMIZER EXPLICIT\]/);
+  assert.equal(finish('stop-off-keep', '### Optimized Prompt\n\n> Draft deck.\n\nUse this prompt?', { turn_id: 't1' }), null);
+  assert.match(submit('stop-off-keep', { turn_id: 't1b', prompt: '/prompt-optimizer status' }).hookSpecificOutput.additionalContext, /\[PROMPT-OPTIMIZER CONFIG\]/);
+  assert.equal(submit('stop-off-keep', { turn_id: 't1c', prompt: 'A1: ok' }), null);
+  assert.match(submit('stop-off-keep', { turn_id: 't2', prompt: 'approve' }).hookSpecificOutput.additionalContext, /\[PROMPT-OPTIMIZER PENDING-REPLY\]/);
+  assert.equal(finish('stop-off-keep', 'Deck finished.', { turn_id: 't2' }), null);
+  assert.equal(submit('stop-off-keep', { turn_id: 't3', prompt: 'make another deck' }), null);
+
+  submit('stop-off-clear', { turn_id: 't0', prompt: '/prompt-optimizer off' });
+  submit('stop-off-clear', { turn_id: 't1', prompt: '/prompt-optimizer make a deck' });
+  assert.equal(finish('stop-off-clear', 'Answered directly without rewrite.', { turn_id: 't1' }), null);
+  assert.equal(submit('stop-off-clear', { turn_id: 't2', prompt: 'make another deck' }), null);
+
+  submit('ascii-quote-check', { turn_id: 't1', prompt: 'Check the report results.' });
+  const repair = finish('ascii-quote-check', emptyResult, { turn_id: 't1' });
+  assert.equal(repair?.decision, 'block');
+  assert.match(repair.reason, /user's language/);
+  assert.doesNotMatch(repair.reason, /’/);
+});

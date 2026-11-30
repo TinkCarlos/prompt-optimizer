@@ -49,6 +49,51 @@ function isSkillMetaRequest(argText) {
   return SKILL_META_RE.test(String(argText || '').trim());
 }
 
+const PROMPT_ARTIFACT_TAIL_RE = /^(?:[-_./]|的?\s*(?:模块|模板|脚本|函数|组件|文件|路由|逻辑|代码|工程|系统|流程|管线|仓库|目录|技能|插件|扩展|钩子|工具|接口|配置|样式|页面|优化器|生成器|构建器|解析器|里|中)|\s+(?:optimizer|builder|template|router|hook|skill|file|function|module|logic|system|pipeline|component|script|code|workflow|handler|helper|parser|config|schema|engine|generator|extension|plugin|in\s+(?:[`'"./~]|[\w-]+\/|\S+\.\w{1,6}\b|the\s+(?:repo|codebase|file|module|hook|skill|script))|at\b|from\b|under\b|inside\b))/i;
+
+function isOptimizeOnly(text, explicit = false) {
+  const head = String(text || '').slice(0, 260);
+  const sepMatch = /[:：\r\n]/.exec(head);
+  const leadBeforePastedPrompt = (sepMatch ? head.slice(0, sepMatch.index) : head).trim();
+  const hasBodyAfterSep = Boolean(sepMatch && String(text || '').slice(sepMatch.index + sepMatch[0].length).trim());
+  if (!leadBeforePastedPrompt || leadBeforePastedPrompt.length > 240) return false;
+  if (!explicit && !hasBodyAfterSep) return false;
+
+  const rewrittenOutputOnly = /^(?:(?:但|并|且|然后|同时)?\s*)?(?:(?:请|麻烦)?\s*(?:只|仅)(?:需|需要)?(?:要|给(?:我|出)?|输出|返回|提供)\s*(?:优化|改写|重写|润色)后(?:的)?\s*(?:提示词|prompt)(?:\s*(?:纯正文|正文|文本|内容))?(?:即可|就行|就好)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:(?:just|only)\s+(?:give(?:\s+me)?|return|output|provide)|(?:give(?:\s+me)?|return|output|provide)\s+only)\s+(?:the\s+)?(?:rewritten|optimized|revised|polished)\s+prompt(?:\s+(?:text|body))?(?:\s+only)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:give(?:\s+me)?|return|output|provide)\s+(?:the\s+)?(?:rewritten|optimized|revised|polished)\s+prompt(?:\s+(?:text|body))?\s+only)$/i;
+  const inContextOutputOnly = /^(?:(?:但|并|且|然后|同时)?\s*)?(?:(?:请|麻烦)?\s*(?:只|仅)(?:需|需要)?(?:要|给(?:我|出)?|输出|返回|提供)\s*(?:(?:优化|改写|重写|润色)后(?:的)?\s*)?(?:提示词|prompt|纯正文|正文|文本)(?:即可|就行|就好)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:(?:just|only)\s+(?:give(?:\s+me)?|return|output|provide)|(?:give(?:\s+me)?|return|output|provide)\s+only)\s+(?:the\s+)?(?:(?:rewritten|optimized|revised|polished)\s+)?prompt(?:\s+(?:text|body))?(?:\s+only)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:give(?:\s+me)?|return|output|provide)\s+(?:the\s+)?(?:(?:rewritten|optimized|revised|polished)\s+)?prompt(?:\s+(?:text|body))?\s+only)$/i;
+  const standaloneOnly = /^(?:(?:请|麻烦)?(?:帮我)?\s*(?:只|仅)(?:优化|改写|重写|润色)(?:一下)?\s*(?:[，,、]\s*)?(?:但|并)?(?:不|别|不要|不用|无需)(?:去|实际)?执行|(?:please\s+)?(?:(?:optimi[sz]e|rewrite)-only|(?:just|only)\s+(?:optimi[sz]e|rewrite)\s*[，,]\s*(?:do not|don['’]t|without|no)\s+(?:actually\s+)?(?:execut(?:e|ing|ion)|run(?:ning)?)))$/i;
+  const explicitClauseOnly = /^(?:(?:请|麻烦)?(?:帮我)?\s*(?:只|仅)(?:优化|改写|重写|润色)(?:一下)?|(?:optimi[sz]e|rewrite)(?:[ -]only)?)$/i;
+  const noExecution = /^(?:(?:但|并|且|然后|同时)?\s*(?:(?:先)?(?:不要|不必|不用|无需|不|别)(?:去|实际)?执行)(?:\s*(?:它|这个任务|任何操作|任务))?|(?:(?:but|and)\s+)?(?:(?:do not|don['’]t|never|without|no)\s+(?:actually\s+)?(?:execut(?:e|ing|ion)|run(?:ning)?|carry(?:ing)?\s+(?:it\s+)?out|act(?:ing)?\s+on)|(?:for\s+me|(?:just\s+|only\s+)?(?:return|output|give(?:\s+me)?|provide|show)\s+(?:it|(?:the\s+)?(?:(?:optimized|rewritten|revised|polished)\s+)*prompt(?:\s+text)?))\s+without\s+(?:actually\s+)?(?:execut(?:e|ing)|run(?:ning)?))(?:\s+(?:it|this|that|anything|the\s+(?:task|prompt)))?)$/i;
+
+  if (rewrittenOutputOnly.test(leadBeforePastedPrompt)) return true;
+  if (explicit && hasBodyAfterSep && inContextOutputOnly.test(leadBeforePastedPrompt)) return true;
+  if (standaloneOnly.test(leadBeforePastedPrompt)) return true;
+  const splitClauses = (s) => s.trim().split(/[，,。.!！;；()（）]/).map((part) => part.trim()).filter(Boolean);
+  const leadClauses = splitClauses(leadBeforePastedPrompt);
+  const leadOutputOnly = explicit ? inContextOutputOnly : rewrittenOutputOnly;
+  if (leadClauses.length >= 2 && noExecution.test(leadClauses[0]) && leadOutputOnly.test(leadClauses[1]) && leadClauses.slice(2).every((part) => noExecution.test(part) || leadOutputOnly.test(part) || explicitClauseOnly.test(part))) return true;
+  if (explicit && (
+    leadClauses.some((part) => /^(?:optimi[sz]e|rewrite)[ -]only$/i.test(part) || standaloneOnly.test(part)) ||
+    (leadClauses.some((part) => explicitClauseOnly.test(part)) && leadClauses.some((part) => noExecution.test(part)))
+  )) return true;
+
+  const zhRewrite = /^(?:(?:请|麻烦|能否|能不能)\s*)?(?:帮我\s*)?(?:只|仅)?(?:需|需要)?\s*(?:(?:优化|改写|重写|润色)(?:一下|一遍)?\s*(?:我(?:们)?[的这]|下面(?:的)?|以下(?:的)?|这[段条个份句则]?|原)?\s*(?:提示词|prompt)|[把将]\s*(?:我(?:们)?[的这]|下面(?:的)?|以下(?:的)?|这[段条个份句则]?|原)?\s*(?:提示词|prompt)\s*(?:优化|改写|重写|润色)(?:一下|一遍)?)(?=$|[，,。.!！;；()（）\s])/i;
+  const enRewrite = /^(?:please\s+)?(?:can you\s+|could you\s+)?(?:help me\s+)?(?:just|only)?\s*(?:(?:optimi[sz]e|rewrite|rephrase|polish|refine|improve|edit)\s+(?:(?:this|that|the|my|our|following|given)\s+)*prompt)(?=$|[，,。.!！;；()（）\s])/i;
+
+  let rewrite = zhRewrite.exec(leadBeforePastedPrompt) || enRewrite.exec(leadBeforePastedPrompt);
+  if (rewrite) {
+    const tail = leadBeforePastedPrompt.slice(rewrite[0].length);
+    if (PROMPT_ARTIFACT_TAIL_RE.test(tail) || /^\s+(?:for|to|so|that|which|when|where|while|if)\b/i.test(tail)) {
+      rewrite = null;
+    }
+  }
+  if (!rewrite) return false;
+
+  const rem = leadBeforePastedPrompt.slice(rewrite[0].length).replace(/^\s*(?:(?:一下|一遍|的内容|的文字)\s*)+/, '').trim();
+  const remClauses = splitClauses(rem);
+  return remClauses.length > 0 && remClauses.every((part) => noExecution.test(part) || inContextOutputOnly.test(part) || explicitClauseOnly.test(part));
+}
+
 function isSingleLineCliCommand(text) {
   if (!text || text.includes('\n')) return false;
   if (/[,?!。，？！\u4e00-\u9fff]/.test(text)) return false;
@@ -780,6 +825,7 @@ function claimTurnOrRefresh(convId, payload, tx, digest, outerMeta, nextEnabled,
     };
     try {
       atomicWrite(file, JSON.stringify(fresh));
+      maybePruneStateDir(STATE_DIR);
     } catch (_) {}
     return { action: 'new' };
   }, { action: 'skip' });
@@ -831,10 +877,10 @@ function readSession(convId) {
     if (parsed && typeof parsed === 'object') {
       const mode = parsed.mode === 'on' || parsed.mode === 'off' ? parsed.mode : null;
       const nextMode = parsed.nextMode === 'on' || parsed.nextMode === 'off' ? parsed.nextMode : null;
-      return { mode, nextMode, awaitingConfirm: Boolean(parsed.awaitingConfirm) };
+      return { mode, nextMode, explicitRewrite: parsed.explicitRewrite === true };
     }
   } catch (_) {}
-  return { mode: null, nextMode: null, awaitingConfirm: false };
+  return { mode: null, nextMode: null, explicitRewrite: false };
 }
 
 function writeSession(convId, state) {
@@ -842,7 +888,7 @@ function writeSession(convId, state) {
     const clean = {
       mode: state.mode === 'on' || state.mode === 'off' ? state.mode : null,
       nextMode: state.nextMode === 'on' || state.nextMode === 'off' ? state.nextMode : null,
-      awaitingConfirm: Boolean(state.awaitingConfirm),
+      explicitRewrite: state.explicitRewrite === true,
     };
     atomicWrite(sessionFile(convId), JSON.stringify(clean));
     maybePruneStateDir(STATE_DIR);
@@ -866,20 +912,35 @@ function injectOutput(text) {
   return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
 }
 
-function gateInstruction(isExplicit) {
+function gateInstruction(isExplicit, optimizeOnly = false) {
+  const format = optimizeOnly
+    ? 'Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.'
+    : 'Use only the localized heading, one blockquote paragraph, and one confirmation line (approve / edit / use original). If explicitly asked to optimize without executing, output plain prompt text only, with no heading, blockquote, confirmation line, or next-step suggestion. A business task that first asks for a restatement or confirmation is not an optimize-only request.';
+  const summary = [
+    '- Preserve 100% of intent, ambition, scope, deliverable, constraints and exact identifiers; cut only irrelevant material and retain IDs needed for copying.',
+    '- Separate the goal from the current flow or workaround without dropping required methods. When relevant, name pass/fail checks and first-hand evidence (actual run output, measured comparisons or screenshots).',
+    '- Go deeper in scope without expanding it: clarify the effect in plain language and use precise domain terms. Do not invent requirements, causes, or a stack.',
+    '- For bugs, reproduce on the real path, fix the verified root cause rather than opting for a minimal band-aid, and verify on that path.',
+    '- For a narrated workflow or consequential ambiguity, ask the executor to restate the goal and workflow in plain language and wait; ask one focused question if a blocking decision is missing.',
+    "- Write one natural paragraph (usually 1–4 sentences) in the user's language, with no boilerplate or implementation micromanagement.",
+  ];
   if (isExplicit) {
     return [
       '[PROMPT-OPTIMIZER EXPLICIT]',
-      `The user explicitly invoked /prompt-optimizer. Skip the REWRITE/SKIP routing and follow ${SKILL_PATH} (sections 2 and 3) directly.`,
-      '- Preserve 100% of the original intent, scope, constraints and exact identifiers/paths; drop irrelevant noise (keep IDs if the user will copy to another tool); write one short natural paragraph (no section templates, no long lists).',
-      "- Reply in the user's language. Output only the optimized-prompt heading, the prompt in a blockquote, and one confirmation line (approve / edit / use original)—unless the user explicitly asked to optimize without executing, in which case output only the optimized prompt text. Do not execute the task or modify files.",
+      `The user explicitly requested a prompt rewrite. Skip the REWRITE/SKIP routing and follow ${SKILL_PATH} (sections 2 and 3) directly.`,
+      ...summary,
+      format,
+      'Do not execute the task or modify files.',
     ].join('\n');
   }
   return [
     '[PROMPT-OPTIMIZER ROUTER]',
-    "FIRST—before calling tools (including memory lookups, codebase reads, or web searches) or planning—silently decide from context whether the user's latest message is worth rewriting: REWRITE or SKIP (for both Turn 1 and follow-up turns).",
-    `- REWRITE when the message asks for substantive work (new or follow-up coding, redesign, bug fix, feature, debugging/root-cause analysis, strategy/content/workflow improvement, doc comparison, or multi-part requests) AND is vague, subjective, colloquial, lacks clear scope/criteria/verification, or pastes an error/screenshot with broad or missing instructions (criticizing current output with vague revision wishes is REWRITE). Listing multiple actions or attaching screenshots does NOT make a request concrete when acceptance criteria, boundaries, or verification are unstated—when unsure between REWRITE and SKIP on a substantive task, prefer REWRITE. On REWRITE: do NOT investigate the codebase or call other tools first; read ${SKILL_PATH} and follow it; ground follow-ups in established context; reply in the user's language with only the heading, one short blockquote paragraph, and one confirmation line (approve / edit / use original). Do not execute or modify files this turn.`,
-    '- SKIP only when: venting/chit-chat with no actionable request; confirmations, option picks, delegations ("you decide") or nudges ("continue", "deploy"); an unambiguous single-step edit or single-fact lookup; meta-commentary about this tool with no new work; a prompt whose target, constraints, and verifiable outcome are ALL already explicit (including one copied from a prior next-step suggestion); or a bare/already-concrete skill or command call (vague tasks after `/skill`, `$skill`, or `@file`—or editing that skill—still evaluate for REWRITE with the reference kept intact). On SKIP: do not read SKILL.md or mention routing; act normally.',
+    "FIRST—before calling tools (including memory lookups, codebase reads, or web searches) or planning—silently decide from context whether the user's latest message is worth rewriting: REWRITE or SKIP (for both Turn 1 and follow-up turns). An explicit request to rewrite a prompt goes straight to rewriting; naming this skill in a question does not.",
+    '- REWRITE for substantive work that is vague, subjective, colloquial or lacks clear scope, criteria, method or verification (including follow-up changes, pasted errors or screenshots with broad instructions). A list or screenshot alone does not establish clear acceptance; when unsure on substantive work, prefer REWRITE. Ground follow-ups in established context.',
+    "- SKIP for non-actionable venting or chat; pure confirmations, choices, delegations or nudges; a clear one-step edit or single-fact lookup; pure meta questions about this tool's current status, issues or workings with no new build/design/fix work; a fully concrete request; or a bare/concrete skill or command call (vague tasks after `/skill`, `$skill`, or `@file` still evaluate for REWRITE with the reference kept intact). A vague request to modify or improve the skill itself still evaluates for REWRITE. On SKIP: do not read SKILL.md or mention routing; act normally.",
+    `- On REWRITE, do not investigate the codebase or call other tools first. Read ${SKILL_PATH} and follow it. Do not execute the task or modify files.`,
+    ...summary,
+    format,
   ].join('\n');
 }
 
@@ -919,7 +980,8 @@ function pendingReplyInstruction() {
 function classifyNonTask(text) {
   if (BYPASS_PREFIX_RE.test(text)) return 'silent';
   if (isSingleLineCliCommand(text)) return 'silent';
-  const stripped = text.replace(/^[\s"'`“”‘’（(【\[]+|[\s"'`“”‘’）)】\]。，,！!？?；;：:.]+$/g, '');
+  if (text.length > 240) return 'task';
+  const stripped = text.replace(/^[\s"'`“”‘’（(【\[]+/, '').replace(/[\s"'`“”‘’）)】\]。，,！!？?；;：:.]+$/, '');
   if (!stripped || PURE_ACK_RE.test(stripped)) return 'silent';
   if (ACTION_ACK_RE.test(stripped) || SHORT_FOLLOWUP_RE.test(stripped) || CONTEXT_ONLY_RE.test(stripped)) return 'actionable';
   if (ACK_LEAD_RE.test(stripped)) {
@@ -938,17 +1000,17 @@ function classifyNonTask(text) {
   return 'task';
 }
 
-function handleCommand(convId, session, argText) {
+function handleCommand(convId, session, argText, optimizeOnly) {
   const trimmed = argText.trim();
   const lower = trimmed.toLowerCase();
 
   if (lower === 'off') {
     const preservedNextMode = session.nextMode === 'off' ? 'off' : null;
-    writeSession(convId, { mode: 'off', nextMode: preservedNextMode, awaitingConfirm: false });
+    writeSession(convId, { mode: 'off', nextMode: preservedNextMode, explicitRewrite: false });
     return out(injectOutput('[PROMPT-OPTIMIZER CONFIG] Automatic prompt optimization (rewrite and next-step suggestions) is now OFF for this session. Tell the user briefly (they can re-enable it with `/prompt-optimizer on`, or enable only next-step suggestions with `/prompt-optimizer next on`) and do nothing else.'));
   }
   if (lower === 'on') {
-    writeSession(convId, { ...session, mode: 'on', awaitingConfirm: false });
+    writeSession(convId, { ...session, mode: 'on', explicitRewrite: false });
     return out(injectOutput('[PROMPT-OPTIMIZER CONFIG] Automatic prompt optimization is now ON for this session. Tell the user briefly and do nothing else.'));
   }
   if (lower === 'default off' || lower === 'default on') {
@@ -958,7 +1020,7 @@ function handleCommand(convId, session, argText) {
   }
   if (lower === 'next off' || lower === 'next on') {
     const nextMode = lower.endsWith('on') ? 'on' : 'off';
-    writeSession(convId, { ...session, nextMode, awaitingConfirm: false });
+    writeSession(convId, { ...session, nextMode, explicitRewrite: false });
     return out(injectOutput(`[PROMPT-OPTIMIZER CONFIG] Post-turn next-step suggestions are now ${nextMode.toUpperCase()} for this session. Tell the user briefly and do nothing else.`));
   }
   if (lower === 'next default off' || lower === 'next default on') {
@@ -981,8 +1043,8 @@ function handleCommand(convId, session, argText) {
   }
 
   // Explicit invocation with a payload works even when auto mode is off.
-  writeSession(convId, { ...session, awaitingConfirm: true });
-  return out(injectOutput(gateInstruction(true)));
+  writeSession(convId, { ...session, explicitRewrite: !optimizeOnly });
+  return out(injectOutput(gateInstruction(true, optimizeOnly)));
 }
 
 function cmdPrompt(payload) {
@@ -997,24 +1059,25 @@ function cmdPrompt(payload) {
   const session = readSession(convId);
   const cmdMatch = text.match(/^[/@$]prompt-optimizer(?:[:：]prompt-optimizer)?(?:\s+([\s\S]*))?$/i);
   const cmdArg = cmdMatch ? (cmdMatch[1] || '').trim() : '';
-  const isMetaCmd = Boolean(cmdMatch && cmdArg && !isConfigArg(cmdArg) && isSkillMetaRequest(cmdArg));
   const { rewriteEnabled, nextEnabled } = resolveModes(session);
+  const isBypass = BYPASS_PREFIX_RE.test(text);
+  const optimizeOnly = cmdMatch
+    ? isOptimizeOnly(cmdArg, true)
+    : (rewriteEnabled && !isBypass && isOptimizeOnly(text, false));
+  const isMetaCmd = Boolean(cmdMatch && cmdArg && !optimizeOnly && !isConfigArg(cmdArg) && isSkillMetaRequest(cmdArg));
 
-  if ((!cmdMatch || isMetaCmd) && !rewriteEnabled && !nextEnabled && !session.awaitingConfirm) {
+  if ((!cmdMatch || isMetaCmd) && !optimizeOnly && !rewriteEnabled && !nextEnabled && !session.explicitRewrite) {
     return out({});
   }
 
   const digest = digestText(curBlocks.text);
   const tx = inspectTranscript(payload, curBlocks, digest);
-  const isAwaiting = rewriteEnabled
-    ? (tx.hasTranscriptTruth ? tx.lastReplyWasOptimizerPrompt : session.awaitingConfirm)
-    : (session.awaitingConfirm && (tx.hasTranscriptTruth ? tx.lastReplyWasOptimizerPrompt : true));
-  const isBypass = BYPASS_PREFIX_RE.test(text);
+  const isAwaiting = (rewriteEnabled || session.explicitRewrite) && tx.hasTranscriptTruth && tx.lastReplyWasOptimizerPrompt;
   const isControl = isControlCommand(text);
   const isAnswer = /^A1:\s/.test(text);
   const kind = classifyNonTask(text);
   const willHandleCmd = Boolean(cmdMatch && !isMetaCmd);
-  const nextEligible = !willHandleCmd && !isControl && !isAnswer && (
+  const nextEligible = !optimizeOnly && !willHandleCmd && !isControl && !isAnswer && (
     isAwaiting ? !isBypass : (kind !== 'silent')
   );
 
@@ -1025,12 +1088,17 @@ function cmdPrompt(payload) {
   }
 
   if (willHandleCmd) {
-    return handleCommand(convId, session, cmdMatch[1] || '');
+    return handleCommand(convId, session, cmdArg, optimizeOnly);
+  }
+
+  if (optimizeOnly) {
+    if (session.explicitRewrite) writeSession(convId, { ...session, explicitRewrite: false });
+    return out(injectOutput(gateInstruction(true, true)));
   }
 
   if (isControl) {
-    if (session.awaitingConfirm) {
-      writeSession(convId, { ...session, awaitingConfirm: false });
+    if (session.explicitRewrite) {
+      writeSession(convId, { ...session, explicitRewrite: false });
     }
     return out({});
   }
@@ -1040,17 +1108,16 @@ function cmdPrompt(payload) {
     return out({});
   }
 
-  if (!isAwaiting && session.awaitingConfirm) {
-    writeSession(convId, { ...session, awaitingConfirm: false });
+  if (!isAwaiting && session.explicitRewrite) {
+    writeSession(convId, { ...session, explicitRewrite: false });
   }
 
   if (isAwaiting) {
     if (isBypass) {
-      writeSession(convId, { ...session, awaitingConfirm: false });
+      writeSession(convId, { ...session, explicitRewrite: false });
       return out({});
     }
-    const keepExplicitConfirm = !rewriteEnabled && tx.hasTranscriptTruth;
-    writeSession(convId, { ...session, awaitingConfirm: keepExplicitConfirm });
+    if (rewriteEnabled && session.explicitRewrite) writeSession(convId, { ...session, explicitRewrite: false });
     return out(injectOutput(composeInstruction(pendingReplyInstruction(), nextEnabled)));
   }
 
@@ -1063,7 +1130,6 @@ function cmdPrompt(payload) {
     return out(injectOutput(nextStepInstruction()));
   }
 
-  writeSession(convId, { ...session, awaitingConfirm: true });
   return out(injectOutput(composeInstruction(gateInstruction(), nextEnabled)));
 }
 

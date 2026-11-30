@@ -56,6 +56,8 @@ function getInjectedText(res) {
 try {
   const convA = 'conv-a';
   const convB = 'conv-b';
+  const convATx = path.join(tmpState, 'conv-a-transcript.jsonl');
+  const writeConvATx = (rows) => fs.writeFileSync(convATx, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
 
   // 1. Short Chinese task triggers [PROMPT-OPTIMIZER ROUTER] with silent skip & rewrite guidance
   let res = runHook({
@@ -85,41 +87,62 @@ try {
     assert.deepStrictEqual(res, {}, `3.${idx} Expected {} for machine prompt`);
   }
 
-  // 4. Next user reply triggers [PROMPT-OPTIMIZER PENDING-REPLY] and clears awaitingConfirm
+  writeConvATx([
+    { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '帮我做个PPT介绍新产品' },
+    { step_index: 2, type: 'PLANNER_RESPONSE', content: '### 优化后的提问\n\n> 制作一份介绍新产品的 PPT。\n\n使用这个提问？（同意 / 修改 / 按原话）' },
+  ]);
   res = runHook({
     conversationId: convA,
+    transcriptPath: convATx,
     initialNumSteps: 4,
     lastUserInput: '<USER_REQUEST>\n同意，把时间改成最近3个月\n</USER_REQUEST>',
   });
   assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '4. Expected pending-reply on confirmation');
 
   // 5. Subsequent new task triggers [PROMPT-OPTIMIZER ROUTER] again
+  writeConvATx([
+    { step_index: 4, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '同意，把时间改成最近3个月' },
+    { step_index: 5, type: 'PLANNER_RESPONSE', content: '已完成 PPT 大纲与近 3 个月数据补充。' },
+  ]);
   res = runHook({
     conversationId: convA,
+    transcriptPath: convATx,
     initialNumSteps: 6,
     lastUserInput: '<USER_REQUEST>\n帮我重构登录模块的错误处理逻辑\n</USER_REQUEST>',
   });
   assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '5. Expected router on next new task');
 
-  // 5b. Explicit bypass during awaitingConfirm clears awaitingConfirm and returns {}
+  writeConvATx([
+    { step_index: 6, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '帮我重构登录模块的错误处理逻辑' },
+    { step_index: 7, type: 'PLANNER_RESPONSE', content: '### 优化后的提问\n\n> 重构登录模块的错误处理逻辑。\n\n使用这个提问？（同意 / 修改 / 按原话）' },
+  ]);
   res = runHook({
     conversationId: convA,
+    transcriptPath: convATx,
     initialNumSteps: 7,
     lastUserInput: '<USER_REQUEST>\n原文：直接帮我写个周报\n</USER_REQUEST>',
   });
   assert.deepStrictEqual(res, {}, '5b. Expected bypass prefix during awaitingConfirm to return {} and clear state');
 
-  // 5c. Subsequent normal message triggers router cleanly (confirming awaitingConfirm was cleared)
+  writeConvATx([
+    { step_index: 8, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '原文：直接帮我写个周报' },
+    { step_index: 9, type: 'PLANNER_RESPONSE', content: '已完成周报。' },
+  ]);
   res = runHook({
     conversationId: convA,
+    transcriptPath: convATx,
     initialNumSteps: 8,
     lastUserInput: '<USER_REQUEST>\n分析一下昨天线上慢查询原因\n</USER_REQUEST>',
   });
   assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '5c. Expected router after bypass cleared awaitingConfirm');
 
-  // Clear awaitingConfirm via normal reply before testing remaining skip cases
+  writeConvATx([
+    { step_index: 10, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '分析一下昨天线上慢查询原因' },
+    { step_index: 11, type: 'PLANNER_RESPONSE', content: '### 优化后的提问\n\n> 排查昨天线上慢查询原因。\n\n使用这个提问？（同意 / 修改 / 按原话）' },
+  ]);
   res = runHook({
     conversationId: convA,
+    transcriptPath: convATx,
     initialNumSteps: 9,
     lastUserInput: '<USER_REQUEST>\n按原话\n</USER_REQUEST>',
   });
@@ -250,6 +273,7 @@ try {
   }
 
   // Real short tasks must still trigger ROUTER
+  const tx13 = path.join(tmpState, 'tx-13.jsonl');
   for (const [idx, msg] of ['帮我做个PPT', '修复登录报错'].entries()) {
     res = runHook({
       conversationId: convA,
@@ -257,12 +281,17 @@ try {
       lastUserInput: `<USER_REQUEST>\n${msg}\n</USER_REQUEST>`,
     });
     assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), `13b.${idx} Expected ROUTER for real short task "${msg}"`);
+    fs.writeFileSync(tx13, [
+      { step_index: 50 + idx * 2, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: msg },
+      { step_index: 50 + idx * 2 + 1, type: 'PLANNER_RESPONSE', content: '### 优化后的提问\n\n> 请完成该任务并输出验证结果。\n\n使用这个提问？（同意 / 修改 / 按原话）' },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
     res = runHook({
       conversationId: convA,
+      transcriptPath: tx13,
       initialNumSteps: 51 + idx * 2,
       lastUserInput: '<USER_REQUEST>\n按原话\n</USER_REQUEST>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '13c. Clear awaitingConfirm');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '13c. Verified confirmation triggers PENDING-REPLY');
   }
 
   // 14-18: Transcript-truth state checks
@@ -500,7 +529,11 @@ try {
       '26a.1 ROUTER + optional NEXT-STEP'
     );
 
-    res = runHook({ conversationId: nextConv, initialNumSteps: 2, lastUserInput: '同意' });
+    writeNTx([
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '帮我写个发布说明' },
+      { step_index: 2, type: 'PLANNER_RESPONSE', content: '### 优化后的提问\n\n> 撰写本次版本的发布说明。\n\n使用这个提问？（同意 / 修改 / 按原话）' },
+    ]);
+    res = runHook({ conversationId: nextConv, transcriptPath: nextTx, initialNumSteps: 2, lastUserInput: '同意' });
     const pendingBoth = getInjectedText(res);
     assert(pendingBoth.includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && pendingBoth.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '26a.2 PENDING-REPLY + NEXT-STEP');
 
@@ -526,8 +559,11 @@ try {
     const routeNoNext = getInjectedText(res);
     assert(routeNoNext.includes('[PROMPT-OPTIMIZER ROUTER]') && !routeNoNext.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '26c.3 ROUTER omits NEXT-STEP when next is off');
 
-    // Clear awaitingConfirm then test off + next on
-    res = runHook({ conversationId: nextConv, initialNumSteps: 13, lastUserInput: '同意' });
+    writeNTx([
+      { step_index: 12, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '帮我写个季度复盘' },
+      { step_index: 13, type: 'PLANNER_RESPONSE', content: '### 优化后的提问\n\n> 整理本季度复盘报告。\n\n使用这个提问？（同意 / 修改 / 按原话）' },
+    ]);
+    res = runHook({ conversationId: nextConv, transcriptPath: nextTx, initialNumSteps: 13, lastUserInput: '同意' });
     assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && !getInjectedText(res).includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '26c.4 PENDING-REPLY omits NEXT-STEP when next is off');
 
     runHook({ conversationId: nextConv, initialNumSteps: 14, lastUserInput: '/prompt-optimizer off' });
@@ -1169,7 +1205,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\nliteral inner setting\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nouter <USER_REQUEST>fake</USER_REQUEST>\n</USER_SETTINGS_CHANGE>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31c.2 Stripping inner <USER_SETTINGS_CHANGE> tags must produce a distinct digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31c.2 Stripping inner <USER_SETTINGS_CHANGE> tags must produce a distinct digest');
 
     res = runHook({
       conversationId: 'conv-nested-req',
@@ -1188,7 +1224,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n帮我保留 <USER_REQUEST>foo</USER_REQUEST> 以及后面的关键约束 B\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-23T13:40:05+08:00.\n</ADDITIONAL_METADATA>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31d.3 Tail after inner </USER_REQUEST> is preserved in digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31d.3 Tail after inner </USER_REQUEST> is preserved in digest');
 
     res = runHook({
       conversationId: 'conv-unclosed-req',
@@ -1214,7 +1250,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n解释字面 </USER_REQUEST> 后面的约束 B\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-23T13:40:05+08:00.\n</ADDITIONAL_METADATA>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31d.7 Tail after lone closing </USER_REQUEST> is preserved in digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31d.7 Tail after lone closing </USER_REQUEST> is preserved in digest');
 
     res = runHook({
       conversationId: 'conv-lone-close-settings',
@@ -1233,7 +1269,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n解释字面 </USER_REQUEST>\n<USER_SETTINGS_CHANGE>示例</USER_SETTINGS_CHANGE>\n保留约束 B\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-23T13:40:05+08:00.\n</ADDITIONAL_METADATA>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31d.10 Tail after lone </USER_REQUEST> + literal <USER_SETTINGS_CHANGE> is preserved in digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31d.10 Tail after lone </USER_REQUEST> + literal <USER_SETTINGS_CHANGE> is preserved in digest');
 
     res = runHook({
       conversationId: 'conv-lone-close-settings-adj',
@@ -1246,7 +1282,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n解释字面 </USER_REQUEST><USER_SETTINGS_CHANGE>示例 B</USER_SETTINGS_CHANGE>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-23T13:40:05+08:00.\n</ADDITIONAL_METADATA>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31d.12 Content inside adjacent literal <USER_SETTINGS_CHANGE> is preserved in digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31d.12 Content inside adjacent literal <USER_SETTINGS_CHANGE> is preserved in digest');
 
     res = runHook({
       conversationId: 'conv-lone-close-settings-direct',
@@ -1259,7 +1295,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n解释字面 </USER_REQUEST>\n<USER_SETTINGS_CHANGE>示例 B</USER_SETTINGS_CHANGE>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-23T13:40:05+08:00.\n</ADDITIONAL_METADATA>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31d.14 Literal <USER_SETTINGS_CHANGE> directly after lone </USER_REQUEST> is preserved in digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31d.14 Literal <USER_SETTINGS_CHANGE> directly after lone </USER_REQUEST> is preserved in digest');
 
     res = runHook({
       conversationId: 'conv-lone-close-meta-tail',
@@ -1272,7 +1308,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n解释字面 </USER_REQUEST>\n<ADDITIONAL_METADATA>字面示例</ADDITIONAL_METADATA>\n保留约束 B\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-23T13:40:05+08:00.\n</ADDITIONAL_METADATA>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31d.16 Tail after lone </USER_REQUEST> + literal <ADDITIONAL_METADATA> is preserved in digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31d.16 Tail after lone </USER_REQUEST> + literal <ADDITIONAL_METADATA> is preserved in digest');
 
     res = runHook({
       conversationId: 'conv-lone-close-unclosed-settings',
@@ -1285,7 +1321,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n解释字面 </USER_REQUEST>\n<USER_SETTINGS_CHANGE>未闭合\n保留约束 B\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nModel changed.\n</USER_SETTINGS_CHANGE>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31d.18 Tail after lone </USER_REQUEST> + unclosed literal <USER_SETTINGS_CHANGE> is preserved in digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31d.18 Tail after lone </USER_REQUEST> + unclosed literal <USER_SETTINGS_CHANGE> is preserved in digest');
 
     res = runHook({
       conversationId: 'conv-split-ur-literal',
@@ -1311,7 +1347,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>alpha\nbeta 解释标签</USER_REQUEST>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31d.20c Preserving literal </USER_REQUEST><USER_REQUEST> produces distinct digest from plain newline');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31d.20c Preserving literal </USER_REQUEST><USER_REQUEST> produces distinct digest from plain newline');
 
     res = runHook({
       conversationId: 'conv-outer-unclosed-meta',
@@ -1343,7 +1379,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n解释字面 </USER_REQUEST><USER_SETTINGS_CHANGE>unclosed\n保留约束 B\n</USER_REQUEST>\n<ADDITIONAL_METADATA>host quotes <ADDITIONAL_METADATA>inner</ADDITIONAL_METADATA> literally</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>outer <USER_REQUEST>Y</USER_REQUEST></USER_SETTINGS_CHANGE>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31e.5 Real user body change after outer-meta resilience still detects distinct digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31e.5 Real user body change after outer-meta resilience still detects distinct digest');
 
     res = runHook({
       conversationId: 'conv-outer-close-meta',
@@ -1395,7 +1431,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: '<USER_REQUEST>\n解释字面 </USER_REQUEST>\n<USER_SETTINGS_CHANGE>示例</USER_SETTINGS_CHANGE>\n保留约束 B\n</USER_REQUEST>\n<ADDITIONAL_METADATA>host quotes </ADDITIONAL_METADATA> literally2</ADDITIONAL_METADATA>',
     });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31e.13 Body constraint B after lone </USER_REQUEST> + literal settings produces distinct digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31e.13 Body constraint B after lone </USER_REQUEST> + literal settings produces distinct digest');
 
     res = runHook({
       conversationId: 'conv-split-ur-trailing-untagged',
@@ -1425,7 +1461,7 @@ try {
       initialNumSteps: 1,
       lastUserInput: `<USER_REQUEST>\n${largeBodyB}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>t2</ADDITIONAL_METADATA>`,
     }, undefined, { timeout: 3000 });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '31f.3 Trailing change in ~220KB repeated tag body produces distinct digest');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '31f.3 Trailing change in ~220KB repeated tag body produces distinct digest');
   }
 
   // 32. withTurnLock timeout fails closed, non-ENOENT stat errors fail open, and expired deadline never unlinks stale lock
@@ -2014,7 +2050,145 @@ try {
     fs.unlinkSync(big17bTx);
   }
 
-  console.log('All 39 prompt-optimizer hook test groups passed.');
+  {
+    for (const [idx, msg] of [
+      '帮我优化这段提示词，不要执行：做个登录页',
+      '帮我改写这段提示词，只输出纯正文：做个登录页',
+      'optimize this prompt without executing: build a dashboard',
+      '请只输出优化后的提示词：帮我查一下接口超时',
+      '只优化不执行：重构权限模块',
+    ].entries()) {
+      const cid = `conv-opt-only-${idx}`;
+      res = runHook({ conversationId: cid, initialNumSteps: 1, lastUserInput: `<USER_REQUEST>\n${msg}\n</USER_REQUEST>` });
+      const txt = getInjectedText(res);
+      assert(
+        txt.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+        txt.includes('Output only the optimized prompt as plain text') &&
+        !txt.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
+        !txt.includes('’'),
+        `40a.${idx} Prefixless optimize-only must emit plain-text EXPLICIT without NEXT-STEP or curly apostrophes: ${msg}`
+      );
+      res = runHook({ conversationId: cid, initialNumSteps: 2, lastUserInput: '<USER_REQUEST>\n帮我写个周报\n</USER_REQUEST>' });
+      assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), `40a.${idx}b Optimize-only must not leave confirmation pending`);
+    }
+
+    for (const [idx, msg] of [
+      '用语音讲一下背景，先别急着执行，先用大白话复述我的目标',
+      '先别执行，先复述确认：把首页改成暗黑风格',
+      '请只输出正文：帮我写一封请假邮件',
+      '请只输出润色后的正文：各位同事，附件是本周周报',
+      '不要执行，只输出正文：帮我写一封请假邮件',
+      '不要执行，只输出优化后的提示词，顺便跑一下 npm test：做个登录页',
+      'do not execute, only output the optimized prompt, and run npm test: build login',
+      '只给我提示词批次 105 的抓取明细',
+      '请只输出提示词数量和命中率',
+      'only return prompt IDs that failed validation',
+      '只优化，不要执行 npm test',
+      'only optimize, do not run tests',
+      'optimize-only mode in config.js is broken',
+      '只优化不执行',
+      'improve the prompt for previewing SQL migrations without executing: ALTER TABLE users',
+      '只优化一下我们的提示词模板，别动接口',
+      'just optimize the prompt builder in server.js',
+      'optimize the prompt-optimizer hook without executing',
+      'optimize the prompt in server.js without running tests',
+      'just optimize this prompt: make a login page',
+    ].entries()) {
+      res = runHook({ conversationId: `conv-opt-neg-${idx}`, initialNumSteps: 1, lastUserInput: `<USER_REQUEST>\n${msg}\n</USER_REQUEST>` });
+      const txt = getInjectedText(res);
+      assert(
+        txt.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+        !txt.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+        !txt.includes('’'),
+        `40b.${idx} Must route via ROUTER rather than plain-text EXPLICIT: ${msg}`
+      );
+    }
+
+    const explicitNarration = getInjectedText(runHook({
+      conversationId: 'conv-opt-neg-exp',
+      initialNumSteps: 1,
+      lastUserInput: '/prompt-optimizer 先别执行，先复述确认：把首页改成暗黑风格',
+    }));
+    assert(
+      explicitNarration.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      !explicitNarration.includes('Output only the optimized prompt as plain text:'),
+      '40b.exp Explicit /prompt-optimizer with narrated restatement keeps confirmation format'
+    );
+
+    const explicitTrailingOnly = getInjectedText(runHook({
+      conversationId: 'conv-opt-trailing-exp',
+      initialNumSteps: 1,
+      lastUserInput: '/prompt-optimizer 做一个登录页（只优化，不要执行）',
+    }));
+    assert(
+      explicitTrailingOnly.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      explicitTrailingOnly.includes('Output only the optimized prompt as plain text:'),
+      '40b.exp2 Explicit /prompt-optimizer with trailing optimize-only clause emits plain text'
+    );
+
+    const t0 = Date.now();
+    const longSpaceMsg = `optimize this prompt, a${' '.repeat(80000)}b: build a login page`;
+    const longSpaceRes = getInjectedText(runHook({
+      conversationId: 'conv-opt-redos',
+      initialNumSteps: 1,
+      lastUserInput: `<USER_REQUEST>\n${longSpaceMsg}\n</USER_REQUEST>`,
+    }));
+    const elapsedRedos = Date.now() - t0;
+    assert(longSpaceRes.includes('[PROMPT-OPTIMIZER ROUTER]') && elapsedRedos < 1000, `40b.perf Long whitespace line must finish quickly without ReDoS (${elapsedRedos}ms)`);
+
+    for (const [idx, msg] of [
+      'raw: 帮我优化这段提示词，不要执行：做个登录页',
+      '不优化 帮我只输出优化后的提示词：做个登录页',
+    ].entries()) {
+      res = runHook({ conversationId: `conv-opt-bypass-${idx}`, initialNumSteps: 1, lastUserInput: `<USER_REQUEST>\n${msg}\n</USER_REQUEST>` });
+      assert.deepStrictEqual(res, {}, `40c.${idx} Bypass prefix must never trigger optimize-only: ${msg}`);
+    }
+
+    runHook({ conversationId: 'conv-opt-off', initialNumSteps: 1, lastUserInput: '/prompt-optimizer off' });
+    res = runHook({ conversationId: 'conv-opt-off', initialNumSteps: 2, lastUserInput: '帮我优化这段提示词，不要执行：做个登录页' });
+    assert.deepStrictEqual(res, {}, '40d.1 Prefixless optimize-only must stay silent when session mode is off');
+    const explicitOffOpt = getInjectedText(runHook({
+      conversationId: 'conv-opt-off',
+      initialNumSteps: 3,
+      lastUserInput: '/prompt-optimizer 帮我优化这段提示词，不要执行：做个登录页',
+    }));
+    assert(
+      explicitOffOpt.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      explicitOffOpt.includes('Output only the optimized prompt as plain text') &&
+      !explicitOffOpt.includes('[PROMPT-OPTIMIZER NEXT-STEP]'),
+      '40d.2 Explicit /prompt-optimizer optimize-only overrides session off'
+    );
+
+    runHook({ conversationId: 'conv-no-tx-truth', initialNumSteps: 1, lastUserInput: '帮我重构登录流程' });
+    assert.deepStrictEqual(runHook({ conversationId: 'conv-no-tx-truth', initialNumSteps: 2, lastUserInput: '同意' }), {}, '40e.1 Pure ack without transcript truth returns {}');
+    const noTxContinue = getInjectedText(runHook({ conversationId: 'conv-no-tx-truth', initialNumSteps: 3, lastUserInput: '继续' }));
+    assert(!noTxContinue.includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && noTxContinue.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '40e.2 Actionable ack without transcript truth gets NEXT-STEP only');
+    const noTxTask = getInjectedText(runHook({
+      conversationId: 'conv-no-tx-truth',
+      transcriptPath: path.join(tmpState, 'does-not-exist.jsonl'),
+      initialNumSteps: 4,
+      lastUserInput: '再帮我改下登录页',
+    }));
+    assert(noTxTask.includes('[PROMPT-OPTIMIZER ROUTER]') && !noTxTask.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '40e.3 Missing transcript never triggers PENDING-REPLY');
+
+    runHook({ conversationId: 'conv-status-exp', initialNumSteps: 1, lastUserInput: '/prompt-optimizer off' });
+    runHook({ conversationId: 'conv-status-exp', initialNumSteps: 2, lastUserInput: '/prompt-optimizer 帮我做个发布计划' });
+    assert(getInjectedText(runHook({ conversationId: 'conv-status-exp', initialNumSteps: 3, lastUserInput: '/prompt-optimizer status' })).includes('[PROMPT-OPTIMIZER CONFIG]'), '40f.1 status reports config');
+    const statusTx = path.join(tmpState, 'status-exp.jsonl');
+    fs.writeFileSync(statusTx, [
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '/prompt-optimizer 帮我做个发布计划' },
+      { step_index: 2, type: 'PLANNER_RESPONSE', content: '### 优化后的提问\n\n> 制定发布计划。\n\n使用这个提问？（同意 / 修改 / 按原话）' },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const afterStatusConfirm = getInjectedText(runHook({
+      conversationId: 'conv-status-exp',
+      transcriptPath: statusTx,
+      initialNumSteps: 4,
+      lastUserInput: '同意',
+    }));
+    assert(afterStatusConfirm.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '40f.2 /prompt-optimizer status must preserve explicitRewrite');
+  }
+
+  console.log('All 40 prompt-optimizer hook test groups passed.');
 } finally {
   fs.rmSync(tmpState, { recursive: true, force: true });
 }
