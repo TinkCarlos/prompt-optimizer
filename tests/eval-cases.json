@@ -271,6 +271,28 @@
         "Maps to input debounce cleanly in 1-2 sentences",
         "Avoids buzzword stuffing or padding"
       ]
+    },
+    {
+      "id": "rewrite-multiturn-perf-constraint",
+      "category": "multi-turn-routing",
+      "context": ["Turn 1 completed read-only Jenkinsfile & build-images.py inspection for the current project."],
+      "user_input": "希望的是jenkins发布的时间不要那么长，一般几分钟就够了，现在要十几二十分钟",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Chooses REWRITE instead of auto-SKIP despite Jenkins pipeline already being in conversation context",
+        "Grounds the rewrite in the current Jenkins pipeline, asks to baseline stage durations first, and requires measurable before/after build time verification"
+      ]
+    },
+    {
+      "id": "rewrite-multiturn-direction-shift",
+      "category": "multi-turn-routing",
+      "context": ["Turn 1 discussed frontend page layout and design options."],
+      "user_input": "算了不要你设计页面了，写文档吧",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Chooses REWRITE to clarify document type, target audience, scope, and authoritative source materials before writing",
+        "Does not jump straight into drafting an unverified document"
+      ]
     }
   ]
 }

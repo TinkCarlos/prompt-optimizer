@@ -2224,9 +2224,73 @@ try {
       skillAwareExplicit.includes('never invent uninstalled skills'),
       '41.2 Explicit rewrite includes installed-skill matching, domain terminology, adaptive density, scope isolation and guardrails'
     );
+
+    // 42. Multi-turn follow-up router salience, ordering, and long-turn reminder wording
+    const mtConv = 'conv-multiturn-salience';
+    const mtTx = path.join(tmpState, 'conv-multiturn-salience.jsonl');
+    const mtTurn1 = getInjectedText(runHook({
+      conversationId: mtConv,
+      initialNumSteps: 1,
+      lastUserInput: '<USER_REQUEST>\n优化一下 jenkins 发布逻辑\n</USER_REQUEST>',
+    }));
+    assert(
+      mtTurn1.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
+      mtTurn1.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+      mtTurn1.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < mtTurn1.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
+      !mtTurn1.includes('NEW USER TURN (follow-up'),
+      '42.1 Turn 1 places ROUTER last and omits follow-up override'
+    );
+
+    fs.writeFileSync(mtTx, [
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '优化一下 jenkins 发布逻辑' },
+      { step_index: 2, type: 'PLANNER_RESPONSE', content: '已完成 Jenkins 链路排查。' },
+      { step_index: 20, type: 'SYSTEM_MESSAGE', content: 'Long-turn reminder' },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+
+    const mtRefresh = getInjectedText(runHook({
+      conversationId: mtConv,
+      transcriptPath: mtTx,
+      initialNumSteps: 22,
+      lastUserInput: '<USER_REQUEST>\n优化一下 jenkins 发布逻辑\n</USER_REQUEST>',
+    }));
+    assert(
+      mtRefresh.includes('resume prompt routing on the next user message'),
+      '42.2 Long-turn reminder explicitly scopes suppression to the in-progress turn'
+    );
+
+    const mtTurn2 = getInjectedText(runHook({
+      conversationId: mtConv,
+      transcriptPath: mtTx,
+      initialNumSteps: 25,
+      lastUserInput: '<USER_REQUEST>\n希望的是jenkins发布的时间不要那么长，一般几分钟就够了，现在要十几二十分钟\n</USER_REQUEST>',
+    }));
+    assert(
+      mtTurn2.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
+      mtTurn2.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+      mtTurn2.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < mtTurn2.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
+      mtTurn2.includes('NEW USER TURN (follow-up in an ongoing conversation)') &&
+      mtTurn2.includes('Do NOT auto-SKIP a follow-up'),
+      '42.3 Turn 2+ emits follow-up anti-momentum reset and places ROUTER last'
+    );
+
+    fs.appendFileSync(mtTx, [
+      { step_index: 25, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '希望的是jenkins发布的时间不要那么长，一般几分钟就够了，现在要十几二十分钟' },
+      { step_index: 27, type: 'PLANNER_RESPONSE', content: '### 优化后的提问\n\n> 将 Jenkins 发布耗时压到几分钟内。\n\n使用这个提问？（同意 / 修改 / 按原话）' },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const mtConfirm = getInjectedText(runHook({
+      conversationId: mtConv,
+      transcriptPath: mtTx,
+      initialNumSteps: 28,
+      lastUserInput: '<USER_REQUEST>\n确认\n</USER_REQUEST>',
+    }));
+    assert(
+      mtConfirm.startsWith('[PROMPT-OPTIMIZER PENDING-REPLY]') &&
+      mtConfirm.includes('[PROMPT-OPTIMIZER NEXT-STEP]'),
+      '42.4 PENDING-REPLY still appears first on confirmation turns'
+    );
   }
 
-  console.log('All 41 prompt-optimizer hook test groups passed.');
+  console.log('All 42 prompt-optimizer hook test groups passed.');
 } finally {
   fs.rmSync(tmpState, { recursive: true, force: true });
 }

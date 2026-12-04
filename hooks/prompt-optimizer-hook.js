@@ -424,7 +424,7 @@ function wrapContext(text, eventName) {
   };
 }
 
-function gateInstruction(isExplicit, optimizeOnly = false) {
+function gateInstruction(isExplicit, optimizeOnly = false, isFollowUp = false) {
   const format = optimizeOnly
     ? 'Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.'
     : 'Use only the localized heading, one blockquote paragraph, and one confirmation line (approve / edit / use original). If explicitly asked to optimize without executing, output plain prompt text only, with no heading, blockquote, confirmation line, or next-step suggestion. A business task that first asks for a restatement or confirmation is not an optimize-only request.';
@@ -447,9 +447,17 @@ function gateInstruction(isExplicit, optimizeOnly = false) {
       'Do not execute the task or modify files.',
     ].join('\n');
   }
+  const leadLines = isFollowUp
+    ? [
+        'NEW USER TURN (follow-up in an ongoing conversation): this overrides any prior turn\'s "do not re-run prompt rewriting" reminder. STOP—before calling ANY tool (including memory lookups, codebase reads, or web searches) or planning—and explicitly decide REWRITE or SKIP for this new message first.',
+        '- Do NOT auto-SKIP a follow-up just because the repo, topic, or prior task is already in context: if this follow-up adds a new goal/constraint, complains about speed/behavior, shifts direction, reports another bug, or gives a broad task after `/skill` without explicit scope, acceptance criteria, and verification, you MUST choose REWRITE (grounded in established context).',
+      ]
+    : [
+        "FIRST—before calling tools (including memory lookups, codebase reads, or web searches) or planning—silently decide from context whether the user's latest message is worth rewriting: REWRITE or SKIP (for both Turn 1 and follow-up turns). An explicit request to rewrite a prompt goes straight to rewriting; naming this skill in a question does not.",
+      ];
   return [
     '[PROMPT-OPTIMIZER ROUTER]',
-    "FIRST—before calling tools (including memory lookups, codebase reads, or web searches) or planning—silently decide from context whether the user's latest message is worth rewriting: REWRITE or SKIP (for both Turn 1 and follow-up turns). An explicit request to rewrite a prompt goes straight to rewriting; naming this skill in a question does not.",
+    ...leadLines,
     '- REWRITE for substantive work that is vague, subjective, colloquial or lacks clear scope, criteria, method or verification (including follow-up changes, pasted errors or screenshots with broad instructions). A list or screenshot alone does not establish clear acceptance; when unsure on substantive work, prefer REWRITE. Ground follow-ups in established context.',
     "- SKIP for non-actionable venting or chat; pure confirmations, choices, delegations or nudges; a clear one-step edit or single-fact lookup; pure meta questions about this tool's current status, issues or workings with no new build/design/fix work; a fully concrete request; or a bare/concrete skill or command call (vague tasks after `/skill`, `$skill`, or `@file` still evaluate for REWRITE with the reference kept intact). A vague request to modify or improve the skill itself still evaluates for REWRITE. On SKIP: do not read SKILL.md or mention routing; act normally.",
     `- On REWRITE, do not investigate the codebase or call other tools first. Read ${SKILL_PATH} and follow it. Do not execute the task or modify files.`,
@@ -472,12 +480,15 @@ function nextStepInstruction() {
 
 function nextStepRefreshInstruction(afterCompaction) {
   const lead = afterCompaction
-    ? 'Context was compacted—restoring the active end-of-turn next-step reminder (do not re-run prompt rewriting for this turn):'
-    : 'Long-turn reminder (keep this active when you write your final reply; do not re-run prompt rewriting for this turn):';
+    ? 'Context was compacted—restoring the active end-of-turn next-step reminder (for this in-progress turn only—resume prompt routing on the next user message):'
+    : 'Long-turn reminder (keep this active when you write your final reply; for this in-progress turn only—resume prompt routing on the next user message):';
   return `${lead}\n${nextStepInstruction()}`;
 }
 
-function composeInstruction(primary, includeNext) {
+function composeInstruction(primary, includeNext, routerLast = false) {
+  if (routerLast && includeNext && primary) {
+    return [nextStepInstruction(), primary].join('\n\n');
+  }
   return [primary, includeNext ? nextStepInstruction() : ''].filter(Boolean).join('\n\n');
 }
 
@@ -487,7 +498,7 @@ function codexNextTurnFile({ session_id, turn_id }, phase = 'injected') {
   return path.join(STATE_ROOT, 'turn-' + hashId(identity) + '.json');
 }
 
-function outputUserPrompt(payload, primary, includeNext) {
+function outputUserPrompt(payload, primary, includeNext, routerLast = false) {
   const mark = includeNext && codexNextTurnFile(payload);
   if (mark) {
     try {
@@ -495,7 +506,7 @@ function outputUserPrompt(payload, primary, includeNext) {
       maybePruneStateDir(STATE_ROOT);
     } catch (_) {}
   }
-  return out(wrapContext(composeInstruction(primary, includeNext)));
+  return out(wrapContext(composeInstruction(primary, includeNext, routerLast)));
 }
 
 function batchSections(text) {
@@ -775,7 +786,7 @@ function main() {
   }
 
   syncSession({ confirmationTurn: HOST === 'codex' ? String(payload.turn_id || '') : '' });
-  return outputUserPrompt(payload, gateInstruction(false), nextEnabled);
+  return outputUserPrompt(payload, gateInstruction(false, false, tx.hasTranscriptTruth), nextEnabled, true);
 }
 
 try {

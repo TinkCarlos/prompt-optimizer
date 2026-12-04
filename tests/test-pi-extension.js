@@ -182,7 +182,7 @@ try {
     h.emit('session_start', {});
     const { section } = h.runTurn('第一页和第三页太普通了，帮我改得更有质感一点');
     assert(section && section.includes('[PROMPT-OPTIMIZER ROUTER]'));
-    assert(section.includes('follow-up turns'));
+    assert(section.includes('NEW USER TURN (follow-up in an ongoing conversation)') && section.includes('Do NOT auto-SKIP a follow-up'));
   }
 
   // 5. Silent paths clear stale sections; actionable follow-ups get NEXT-STEP only; false-positive footer is not treated as pending confirmation.
@@ -533,6 +533,24 @@ try {
       skillAwareSec.includes('override a user-specified skill') &&
       skillAwareSec.includes('clearly matching installed skill listed in the current session'),
       'Pi extension injects /skill:<name> guidance, domain terminology and adaptive density in router and next-step'
+    );
+    assert(
+      skillAwareSec.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
+      skillAwareSec.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+      skillAwareSec.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < skillAwareSec.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
+      !skillAwareSec.includes('NEW USER TURN (follow-up'),
+      'Pi Turn 1 places ROUTER last without follow-up reset'
+    );
+    hSkillAware.branch.push(
+      { type: 'message', message: { role: 'user', content: [{ type: 'text', text: '帮我把登录页做得更有高级感' }] } },
+      { type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: '已更新登录页样式。' }] } }
+    );
+    const piFollowUpSec = hSkillAware.runTurn('顺便把注册页也调得更顺滑一点').section;
+    assert(
+      piFollowUpSec.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < piFollowUpSec.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
+      piFollowUpSec.includes('NEW USER TURN (follow-up in an ongoing conversation)') &&
+      piFollowUpSec.includes('Do NOT auto-SKIP a follow-up'),
+      'Pi follow-up emits anti-momentum reset and places ROUTER last'
     );
   }
 

@@ -402,6 +402,43 @@ try {
     'codex host injects $skill-name syntax, domain terminology and adaptive density in router and next-step'
   );
 
+  // Multi-turn follow-up router salience, ordering, and anti-momentum reset
+  assert(
+    claudeSkillAware.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
+    claudeSkillAware.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+    claudeSkillAware.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < claudeSkillAware.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
+    !claudeSkillAware.includes('NEW USER TURN (follow-up'),
+    'Turn 1 places ROUTER after NEXT-STEP without follow-up reset'
+  );
+  const multiTx = path.join(tmp, 'multi-turn-claude.jsonl');
+  fs.writeFileSync(multiTx, [
+    JSON.stringify({ type: 'user', message: { role: 'user', content: '优化一下 jenkins 发布逻辑' } }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: '已检查 Jenkinsfile。' } }),
+  ].join('\n') + '\n', 'utf8');
+  const claudeFollowUp = context('claude', {
+    session_id: 's-claude-skill-aware',
+    transcript_path: multiTx,
+    prompt: '希望的是jenkins发布的时间不要那么长，一般几分钟就够了',
+  });
+  assert(
+    claudeFollowUp.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < claudeFollowUp.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
+    claudeFollowUp.includes('NEW USER TURN (follow-up in an ongoing conversation)') &&
+    claudeFollowUp.includes('Do NOT auto-SKIP a follow-up'),
+    'Claude follow-up emits anti-momentum reset and places ROUTER last'
+  );
+  const codexFollowUp = context('codex', {
+    session_id: 's-codex-skill-aware',
+    turn_id: 't2',
+    transcript_path: multiTx,
+    prompt: '算了不要你设计页面了，写文档吧',
+  });
+  assert(
+    codexFollowUp.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < codexFollowUp.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
+    codexFollowUp.includes('NEW USER TURN (follow-up in an ongoing conversation)') &&
+    codexFollowUp.includes('Do NOT auto-SKIP a follow-up'),
+    'Codex follow-up emits anti-momentum reset and places ROUTER last'
+  );
+
   console.log('All cross-host (Claude Code / Codex) hook tests passed.');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
