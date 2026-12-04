@@ -2186,9 +2186,41 @@ try {
       lastUserInput: '同意',
     }));
     assert(afterStatusConfirm.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '40f.2 /prompt-optimizer status must preserve explicitRewrite');
+
+    // 41. Skill-aware rewrite and next-step guidance
+    const skillAwareRouter = getInjectedText(runHook({
+      conversationId: 'conv-skill-aware',
+      initialNumSteps: 1,
+      lastUserInput: '帮我把登录页做得更有质感一点',
+    }));
+    assert(
+      skillAwareRouter.includes('/skill-name') &&
+      skillAwareRouter.includes('prefer naming the single best-fitting skill') &&
+      skillAwareRouter.includes("task's current maturity") &&
+      skillAwareRouter.includes('adjacent-stage skills exist') &&
+      skillAwareRouter.includes('without sacrificing stated product positioning') &&
+      skillAwareRouter.includes('conditions do not bleed together') &&
+      skillAwareRouter.includes('never invent uninstalled skills') &&
+      skillAwareRouter.includes('override a user-specified skill') &&
+      skillAwareRouter.includes('clearly matching installed skill listed in the current session'),
+      '41.1 Router and next-step include installed-skill matching, scope isolation and guardrails'
+    );
+    const skillAwareExplicit = getInjectedText(runHook({
+      conversationId: 'conv-skill-aware-exp',
+      initialNumSteps: 1,
+      lastUserInput: '/prompt-optimizer 帮我重构支付回调模块',
+    }));
+    assert(
+      skillAwareExplicit.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      skillAwareExplicit.includes('/skill-name') &&
+      skillAwareExplicit.includes('prefer naming the single best-fitting skill') &&
+      skillAwareExplicit.includes('without sacrificing stated product positioning') &&
+      skillAwareExplicit.includes('never invent uninstalled skills'),
+      '41.2 Explicit rewrite includes installed-skill matching, scope isolation and guardrails'
+    );
   }
 
-  console.log('All 40 prompt-optimizer hook test groups passed.');
+  console.log('All 41 prompt-optimizer hook test groups passed.');
 } finally {
   fs.rmSync(tmpState, { recursive: true, force: true });
 }

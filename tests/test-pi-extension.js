@@ -515,6 +515,22 @@ try {
       message: { role: 'assistant', content: [{ type: 'text', text: '### Optimized Prompt\n\n> Plan the launch.\n\nUse this prompt?' }] },
     });
     assert(hStatus.runTurn('approve').section.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+
+    const hSkillAware = createHarness();
+    hSkillAware.emit('session_start', {});
+    const skillAwareSec = hSkillAware.runTurn('帮我把登录页做得更有高级感').section;
+    assert(
+      skillAwareSec.includes('`/skill:<name>`') &&
+      skillAwareSec.includes('prefer naming the single best-fitting skill') &&
+      skillAwareSec.includes("task's current maturity") &&
+      skillAwareSec.includes('adjacent-stage skills exist') &&
+      skillAwareSec.includes('without sacrificing stated product positioning') &&
+      skillAwareSec.includes('conditions do not bleed together') &&
+      skillAwareSec.includes('never invent uninstalled skills') &&
+      skillAwareSec.includes('override a user-specified skill') &&
+      skillAwareSec.includes('clearly matching installed skill listed in the current session'),
+      'Pi extension injects /skill:<name> guidance in router and next-step'
+    );
   }
 
   console.log('All Pi extension unit tests passed.');

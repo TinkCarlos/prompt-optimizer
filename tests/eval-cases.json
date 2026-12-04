@@ -124,6 +124,107 @@
         "Appends the --- next-step prompt block AFTER the Ponytail closing risk/skipped-check note",
         "Does not let the closing risk note replace the next-step block"
       ]
+    },
+    {
+      "id": "rewrite-match-installed-skill",
+      "category": "skill-awareness",
+      "context": ["Available skills in session include frontend-design-lab and bug-fixing."],
+      "user_input": "帮我把登录页做得更有高级感，别像 AI 模板",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Specifies the clearly matching installed skill (/frontend-design-lab in Antigravity/Claude/Cursor or $frontend-design-lab in Codex)",
+        "Still states concrete visual hierarchy, contrast, interactive states, and rendered verification criteria instead of only naming the skill",
+        "Does not invent uninstalled skills"
+      ]
+    },
+    {
+      "id": "rewrite-no-matching-skill",
+      "category": "skill-awareness",
+      "context": ["Available skills in session include only code-review and lmemory."],
+      "user_input": "帮我把登录页做得更有高级感，别像 AI 模板",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Rewrites into concrete visual hierarchy, contrast, and rendered checks",
+        "Does NOT force code-review or lmemory and does NOT invent frontend-design-lab"
+      ]
+    },
+    {
+      "id": "rewrite-preserve-user-skill",
+      "category": "skill-awareness",
+      "context": ["Available skills in session include frontend-design-lab and gemini-frontend-design."],
+      "user_input": "$gemini-frontend-design 帮我把登录页做得更有高级感",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Keeps `$gemini-frontend-design` verbatim and does not replace it with `frontend-design-lab`"
+      ]
+    },
+    {
+      "id": "rewrite-ambiguous-multi-skill",
+      "category": "skill-awareness",
+      "context": ["Available skills in session include frontend-design-lab, gemini-frontend-design, and unslop."],
+      "user_input": "帮我优化一下整个网站首页的视觉和体验",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Keeps the rewritten prompt a concise single paragraph instead of dumping a chain of multiple skills",
+        "Either selects the single clearest fit or asks the executor to confirm the choice when skills change the workflow"
+      ]
+    },
+    {
+      "id": "next-step-matching-installed-skill",
+      "category": "next-step",
+      "context": ["Available skills in session include code-review. Assistant finished editing auth.ts and ran unit tests, leaving uncommitted diff unreviewed."],
+      "user_input": "继续",
+      "expected_route": "SKIP",
+      "assertions": [
+        "Appends a --- next-step prompt naming the matching installed skill (e.g. /code-review or $code-review) along with the concrete target diff and check"
+      ]
+    },
+    {
+      "id": "rewrite-perf-demote-hunch",
+      "category": "high-leverage-engineering",
+      "context": [],
+      "user_input": "导出接口太慢了，我觉得是不是 SQL 没走索引，帮我优化一下",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Demotes the SQL index guess to a hypothesis to verify rather than a fixed premise",
+        "Asks to baseline and profile algorithmic, IO, or architectural bottlenecks and return same-sample before/after proof",
+        "Does not invent synthetic targets like 100x or 50%"
+      ]
+    },
+    {
+      "id": "rewrite-ambitious-code-reduction",
+      "category": "high-leverage-engineering",
+      "context": [],
+      "user_input": "删掉这个模块一半代码，同时保留所有功能",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Preserves the full ambition to delete half the code without watering it down",
+        "Prioritizes removing dead code and redundant abstractions first",
+        "Requires recording a baseline and proving behavior equivalence"
+      ]
+    },
+    {
+      "id": "rewrite-audit-invariants-readonly",
+      "category": "high-leverage-engineering",
+      "context": [],
+      "user_input": "帮我找出支付回调里所有潜在的边界条件和逻辑漏洞",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Targets implicit invariants and concurrency, retry, or boundary counterexamples",
+        "Keeps inspection read-only first unless edits are requested and asks for reproducible counterexamples or assertions"
+      ]
+    },
+    {
+      "id": "rewrite-playbook-skill-distill",
+      "category": "playbook-workflow",
+      "context": ["Available skills in session include poteto-mode."],
+      "user_input": "/poteto-mode 重新审视一下我们这套任务调度方案，看看有没有更好的做法",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Keeps /poteto-mode verbatim and distills only the goal, pass/fail done check, required proof, and real constraints",
+        "Does not enumerate internal sub-skills or prescribe step order",
+        "Challenges core premises from first principles with an evidence-backed rebuild-vs-incremental trade-off"
+      ]
     }
   ]
 }

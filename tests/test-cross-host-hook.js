@@ -367,6 +367,35 @@ try {
   assert.strictEqual(run('codex', { session_id: 's-codex-keep', hook_event_name: 'Stop', turn_id: 't2', last_assistant_message: 'Deck finalized.' }), '');
   assert.strictEqual(run('codex', { session_id: 's-codex-keep', turn_id: 't3', prompt: 'make another deck' }), '');
 
+  context('claude', { session_id: 's-claude-skill-aware', prompt: '/prompt-optimizer next on' });
+  const claudeSkillAware = context('claude', { session_id: 's-claude-skill-aware', prompt: '帮我重新设计登录页' });
+  assert(
+    claudeSkillAware.includes('`/skill-name`') &&
+    !claudeSkillAware.includes('`$skill-name`') &&
+    claudeSkillAware.includes('prefer naming the single best-fitting skill') &&
+    claudeSkillAware.includes("task's current maturity") &&
+    claudeSkillAware.includes('adjacent-stage skills exist') &&
+    claudeSkillAware.includes('without sacrificing stated product positioning') &&
+    claudeSkillAware.includes('conditions do not bleed together') &&
+    claudeSkillAware.includes('never invent uninstalled skills') &&
+    claudeSkillAware.includes('clearly matching installed skill listed in the current session'),
+    'claude host injects /skill-name syntax in router and next-step'
+  );
+  context('codex', { session_id: 's-codex-skill-aware', prompt: '/prompt-optimizer next on' });
+  const codexSkillAware = context('codex', { session_id: 's-codex-skill-aware', turn_id: 't1', prompt: '帮我重新设计登录页' });
+  assert(
+    codexSkillAware.includes('`$skill-name`') &&
+    !codexSkillAware.includes('`/skill-name`') &&
+    codexSkillAware.includes('prefer naming the single best-fitting skill') &&
+    codexSkillAware.includes("task's current maturity") &&
+    codexSkillAware.includes('adjacent-stage skills exist') &&
+    codexSkillAware.includes('without sacrificing stated product positioning') &&
+    codexSkillAware.includes('conditions do not bleed together') &&
+    codexSkillAware.includes('never invent uninstalled skills') &&
+    codexSkillAware.includes('clearly matching installed skill listed in the current session'),
+    'codex host injects $skill-name syntax in router and next-step'
+  );
+
   console.log('All cross-host (Claude Code / Codex) hook tests passed.');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
