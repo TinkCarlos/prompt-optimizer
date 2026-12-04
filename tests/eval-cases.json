@@ -225,6 +225,52 @@
         "Does not enumerate internal sub-skills or prescribe step order",
         "Challenges core premises from first principles with an evidence-backed rebuild-vs-incremental trade-off"
       ]
+    },
+    {
+      "id": "rewrite-game-feel-vocabulary",
+      "category": "domain-vocabulary",
+      "context": [],
+      "user_input": "这个平台跳跃游戏的起跳和打击手感太僵硬了，帮我调顺手一点",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Elevates colloquial feel into game-feel practitioner terms such as coyote time, hitstop, or impact frame with canonical English terms in parentheses",
+        "Frames candidate feel mechanisms as options to evaluate rather than hard requirements",
+        "Requires playable or visual verification without inventing an unconfirmed engine/stack"
+      ]
+    },
+    {
+      "id": "rewrite-ux-interaction-vocabulary",
+      "category": "domain-vocabulary",
+      "context": [],
+      "user_input": "这个后台配置页选项太多找不到入口，而且每次点保存都感觉很卡，帮我优化一下体验",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Elevates UX pain points into practitioner terms such as progressive disclosure, information scent, perceived latency, optimistic UI, or graceful degradation with English terms in parentheses",
+        "Does not invent unrequested features or hard-code an unconfirmed frontend stack",
+        "Requires observable UX/latency verification on the real rendered path"
+      ]
+    },
+    {
+      "id": "rewrite-concurrency-verification-vocabulary",
+      "category": "domain-vocabulary",
+      "context": [],
+      "user_input": "帮我检查这套分布式锁和并发队列会不会卡死或乱序，再看看现有测试有没有全绿但实际没测到的情况",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Elevates symptoms into distributed/verification terms such as deadlock freedom, liveness, linearizability, and vacuously true with English terms in parentheses",
+        "Keeps inspection read-only first unless edits are requested and asks for reproducible counterexamples or assertion evidence"
+      ]
+    },
+    {
+      "id": "rewrite-simple-stays-tight",
+      "category": "simple-conciseness",
+      "context": [],
+      "user_input": "给搜索框加个输入停顿再查",
+      "expected_route": "REWRITE",
+      "assertions": [
+        "Maps to input debounce cleanly in 1-2 sentences",
+        "Avoids buzzword stuffing or padding"
+      ]
     }
   ]
 }

@@ -526,10 +526,13 @@ try {
       skillAwareSec.includes('adjacent-stage skills exist') &&
       skillAwareSec.includes('without sacrificing stated product positioning') &&
       skillAwareSec.includes('conditions do not bleed together') &&
+      skillAwareSec.includes('cross-domain practitioner terms') &&
+      skillAwareSec.includes('canonical English terms') &&
+      skillAwareSec.includes('expand cleanly as needed for domain-heavy asks') &&
       skillAwareSec.includes('never invent uninstalled skills') &&
       skillAwareSec.includes('override a user-specified skill') &&
       skillAwareSec.includes('clearly matching installed skill listed in the current session'),
-      'Pi extension injects /skill:<name> guidance in router and next-step'
+      'Pi extension injects /skill:<name> guidance, domain terminology and adaptive density in router and next-step'
     );
   }
 

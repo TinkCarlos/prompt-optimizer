@@ -2200,10 +2200,13 @@ try {
       skillAwareRouter.includes('adjacent-stage skills exist') &&
       skillAwareRouter.includes('without sacrificing stated product positioning') &&
       skillAwareRouter.includes('conditions do not bleed together') &&
+      skillAwareRouter.includes('cross-domain practitioner terms') &&
+      skillAwareRouter.includes('canonical English terms') &&
+      skillAwareRouter.includes('expand cleanly as needed for domain-heavy asks') &&
       skillAwareRouter.includes('never invent uninstalled skills') &&
       skillAwareRouter.includes('override a user-specified skill') &&
       skillAwareRouter.includes('clearly matching installed skill listed in the current session'),
-      '41.1 Router and next-step include installed-skill matching, scope isolation and guardrails'
+      '41.1 Router and next-step include installed-skill matching, domain terminology, adaptive density, scope isolation and guardrails'
     );
     const skillAwareExplicit = getInjectedText(runHook({
       conversationId: 'conv-skill-aware-exp',
@@ -2215,8 +2218,11 @@ try {
       skillAwareExplicit.includes('/skill-name') &&
       skillAwareExplicit.includes('prefer naming the single best-fitting skill') &&
       skillAwareExplicit.includes('without sacrificing stated product positioning') &&
+      skillAwareExplicit.includes('cross-domain practitioner terms') &&
+      skillAwareExplicit.includes('canonical English terms') &&
+      skillAwareExplicit.includes('expand cleanly as needed for domain-heavy asks') &&
       skillAwareExplicit.includes('never invent uninstalled skills'),
-      '41.2 Explicit rewrite includes installed-skill matching, scope isolation and guardrails'
+      '41.2 Explicit rewrite includes installed-skill matching, domain terminology, adaptive density, scope isolation and guardrails'
     );
   }
 

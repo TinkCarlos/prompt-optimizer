@@ -377,9 +377,12 @@ try {
     claudeSkillAware.includes('adjacent-stage skills exist') &&
     claudeSkillAware.includes('without sacrificing stated product positioning') &&
     claudeSkillAware.includes('conditions do not bleed together') &&
+    claudeSkillAware.includes('cross-domain practitioner terms') &&
+    claudeSkillAware.includes('canonical English terms') &&
+    claudeSkillAware.includes('expand cleanly as needed for domain-heavy asks') &&
     claudeSkillAware.includes('never invent uninstalled skills') &&
     claudeSkillAware.includes('clearly matching installed skill listed in the current session'),
-    'claude host injects /skill-name syntax in router and next-step'
+    'claude host injects /skill-name syntax, domain terminology and adaptive density in router and next-step'
   );
   context('codex', { session_id: 's-codex-skill-aware', prompt: '/prompt-optimizer next on' });
   const codexSkillAware = context('codex', { session_id: 's-codex-skill-aware', turn_id: 't1', prompt: '帮我重新设计登录页' });
@@ -391,9 +394,12 @@ try {
     codexSkillAware.includes('adjacent-stage skills exist') &&
     codexSkillAware.includes('without sacrificing stated product positioning') &&
     codexSkillAware.includes('conditions do not bleed together') &&
+    codexSkillAware.includes('cross-domain practitioner terms') &&
+    codexSkillAware.includes('canonical English terms') &&
+    codexSkillAware.includes('expand cleanly as needed for domain-heavy asks') &&
     codexSkillAware.includes('never invent uninstalled skills') &&
     codexSkillAware.includes('clearly matching installed skill listed in the current session'),
-    'codex host injects $skill-name syntax in router and next-step'
+    'codex host injects $skill-name syntax, domain terminology and adaptive density in router and next-step'
   );
 
   console.log('All cross-host (Claude Code / Codex) hook tests passed.');
