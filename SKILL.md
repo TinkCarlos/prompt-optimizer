@@ -72,7 +72,7 @@ Use this prompt? (approve / edit / use original)
 - **Approve** (optionally with extra details): execute the final prompt immediately, do not optimize again. **Edit**: revise and show it again (if they say "edit and just run it", run it). **Use original**: execute the original wording exactly.
 - Commands (when a hook is installed): `/prompt-optimizer on | off | status | default on | default off | next on | next off | next default on | next default off`; `/prompt-optimizer <text>` forces one rewrite even when auto mode is off; start a message with `raw:` (or localized equivalents such as `原文：` / `直接：`) to bypass once.
 
-## 5. After finishing a task: next-step prompt suggestions
+## 5. After finishing a task: next-step prompt suggestion
 
 - **When to include (do not drop in long or compacted turns)**: Before ending any substantive final reply—especially after long multi-step tool runs, plan-to-execution handoffs, or context compaction—check whether an obvious, high-value next prompt grounded in context and loaded session memory/rules exists in two cases: (a) after completing substantive work with concrete remaining verification, unverified risks, uncommitted/unpushed changes, or natural follow-up steps; or (b) after handing the user a concrete offline/external action to complete and return with results to continue a known workflow (such as taking listed screenshots, exporting or gathering files, or finishing a manual setup/release step). Whenever such a next step exists, **always** append this block at the very end—**after** any closing risk or skipped-check notes (such as Ponytail summaries)—and never let a closing note replace it or bury it inside casual prose like "you can ask me to...".
 - **When to stay silent (omit completely—never suggest just for the sake of suggesting)**:
@@ -80,33 +80,25 @@ Use this prompt? (approve / edit / use original)
   2. Outputting an optimized-prompt confirmation turn (`### Optimized Prompt` or localized equivalent).
   3. Asking open-ended clarifying questions whose answer you cannot predict (missing requirements, preferences, or unknown choices), or blocking on login, 2FA, CAPTCHA, or payment. (Concrete user-action handoffs whose return prompt is predictable are allowed.)
   4. Pure chit-chat, greetings, venting, `/prompt-optimizer` config/status replies, or trivial one-line factual Q&A.
-- **How to write it (only when clearly helpful)**:
-  - **Recover the pending outcome from the conversation.** Use the latest confirmed scope, what just worked, what remains unverified, and any project rules already loaded. Pull the named target, environment, real sample, exact items or counts, and any prerequisite or approval gate that affects the next action. Keep references like "this batch" only when the intended target is clear in the same conversation.
-  - **Make the finish line observable.** For a workflow, name its real entry and end point. Spell out what to check for each relevant integration or pending regression, and ask for the evidence or artifact the user expects to see. Replace a phrase like "verify the integration" with the relevant actions and visible outcomes. For a user-action handoff, write the exact return message naming what the user is bringing back and what to do with it.
-  - **Use only supported details.** Keep the confirmed environment and authorization boundaries. If an action depends on unresolved approval or prerequisites, retain that condition or choose a known next check within scope. When context supports only one useful action or check, keep the draft that narrow. When it supports no concrete next action, omit the block.
-  - **Prefer naming a matching installed skill when it clearly fits.** When an installed skill listed in the current session context clearly fits the pending step's stage and adds value, prefer referencing it (using the current host's syntax such as `/skill-name` or `$skill-name`, or ``the `skill-name` skill`` when syntax is unclear) while keeping the concrete action, target and expected check explicit. Keep it optional—omit when no installed skill genuinely fits, and never invent skill names or force a weak match.
-  - **Write in the user's voice.** Use a direct request ready to paste back into the same conversation. Aim for 1–2 natural sentences and keep every detail that changes how to act, verify, or hand back results.
-  - When included, give **1** highest-value prompt (or **2–3** short `- ` options only when there is a real fork, for example verify/refine vs. commit/deploy).
-  - Always write the label and prompt(s) in the user's language.
-- **Format**: A `---` horizontal rule, one short bold localized label (for example, `**Suggested next prompt** (copy and send as-is):`), followed by plain text for 1 prompt or a `- ` bullet list for 2–3 prompts. Never use a `###` heading, `>` blockquote, or fenced code block (keeps wrapping compact and avoids colliding with confirmation-turn detection).
+- **Strictly 1 suggestion (never give 2 or more options)**: When included, output **exactly 1** single highest-value next-step prompt—never output 2 or more options, bulleted forks, or alternative menus. If multiple follow-up paths exist, commit to the single highest-leverage next step grounded in the current context (for example, closing an unverified regression or risk before committing/deploying, or committing/syncing once verification is already green).
+- **Draft it through the Section 2 prompt-optimization pipeline (only when clearly helpful)**:
+  - **Fidelity & grounding.** Recover the pending outcome from the latest confirmed scope, what just worked, what remains unverified, and any loaded project rules. Carry over the exact target, paths/symbols, environment, real sample, exact items or counts, and any prerequisite or authorization boundary. Keep references like "this batch" only when unambiguous in the same conversation, and never invent unconfirmed requirements, synthetic targets, or stacks.
+  - **Sharpen with practitioner vocabulary & task rigor.** Apply the same quality bar as Section 2 so the user can send the prompt directly without needing another rewrite: elevate vague next actions into precise domain and cross-domain practitioner terms (adding canonical English terms in parentheses for non-English prompts whenever they anchor the exact mechanism, without buzzword stuffing); for bugs ask for real-path root-cause reproduction and verification, for coding/fixes ask for minimal complete changes, for performance/refactoring ask for baseline and non-regression proof, and for audits ask for read-only counterexamples first unless edits are authorized.
+  - **Make the finish line observable.** Name the workflow's real entry and end point, spell out what to check for each relevant integration or pending regression, and specify the exact first-hand evidence or artifact to return (command output, before/after comparison, hash/status check, or screenshot). For a user-action handoff, write the exact return message naming what the user is bringing back and what to do with it.
+  - **Prefer naming the single best-fitting installed skill.** When an installed skill listed in the current session context clearly fits the pending step's stage and adds value, prefer referencing it (using the current host's syntax such as `/skill-name`, `$skill-name`, or `/skill:<name>`, or ``the `skill-name` skill`` when syntax is unclear) while keeping the concrete action, target and expected check explicit. Keep it optional—omit when no installed skill genuinely fits, never invent skill names or force a weak match, and never enumerate internal sub-skills or step order for playbook-driven skills such as `/poteto-mode`.
+  - **Write one dense natural paragraph in the user's voice.** Size it to the next step's complexity (ultra-tight for simple handoffs; cleanly expanded when decisive domain terms, invariants or checks matter) and keep every detail that changes how to act, verify, or hand back results. Always write the label and prompt in the user's language.
+- **Format**: A `---` horizontal rule, one short bold localized label (for example, `**Suggested next prompt** (copy and send as-is):`), followed by **1 single** plain-text natural paragraph—never a `- ` bulleted list of multiple options, never a `###` heading, `>` blockquote, or fenced code block (keeps wrapping compact and avoids colliding with confirmation-turn detection).
 
 ### Next-step examples
 
-1. Single prompt (push and staging deployment already approved):
+1. Single engineering & verification prompt (push and staging deployment already approved):
 
    ---
    **Suggested next prompt** (copy and send as-is):
-   Push the reviewed fix to the current branch and deploy it to staging. Run checkout from cart to confirmation, then repeat with an expired session and send me the test results and a screenshot of the sign-in banner.
+   Push the reviewed fix to the current branch and deploy it to staging, then verify checkout end-to-end from cart to confirmation and repeat with an expired session to confirm idempotency (`idempotency key`) and session-expiry handling; send me the actual test output and a screenshot of the sign-in banner.
 
-2. Forked directions (2 options):
-
-   ---
-   **Suggested next prompts** (copy and send one):
-   - Run the end-to-end Playwright suite against staging and fix any remaining regressions before merging.
-   - Skip further edits and draft the release PR summary from the current diff and test output.
-
-3. User-action handoff (offline step with predictable return):
+2. Single user-action handoff (offline step with predictable return):
 
    ---
    **Suggested next prompt** (copy and send as-is):
-   Here are the 6 mobile screenshots you requested—check whether any need retaking, and if they look good, continue submitting the store listing.
+   Here are the 6 mobile screenshots you requested—verify visual hierarchy, contrast and safe-area alignment across all 6, flag any that need retaking, and if all pass, continue submitting the store listing.

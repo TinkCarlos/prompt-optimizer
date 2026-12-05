@@ -293,6 +293,28 @@
         "Chooses REWRITE to clarify document type, target audience, scope, and authoritative source materials before writing",
         "Does not jump straight into drafting an unverified document"
       ]
+    },
+    {
+      "id": "next-step-single-no-fork",
+      "category": "next-step",
+      "context": ["Available skills in session include test-case. Assistant fixed a session-expiry bug locally with unit tests passing, while staging checkout regression is unverified and git diff is uncommitted."],
+      "user_input": "继续",
+      "expected_route": "SKIP",
+      "assertions": [
+        "Outputs strictly 1 single copy-ready plain-text prompt after --- and a bold label, with NO 2-3 bulleted options",
+        "Commits to the single highest-value next step (verifying the unverified staging regression before committing/shipping) with observable pass/fail checks and evidence"
+      ]
+    },
+    {
+      "id": "next-step-follows-rewrite-pipeline",
+      "category": "next-step",
+      "context": ["Available skills in session include frontend-design-lab. Assistant finished organizing the settings page hierarchy, and user noted earlier that saving settings still feels sluggish."],
+      "user_input": "好的",
+      "expected_route": "SKIP",
+      "assertions": [
+        "Drafts the single next-step prompt at Section 2 quality: uses precise domain terms such as perceived latency or optimistic UI with canonical English terms in parentheses",
+        "Names concrete rendered checks and evidence without inventing unconfirmed features or stacks"
+      ]
     }
   ]
 }

@@ -7,7 +7,7 @@ A skill that rewrites a vague request into one short, high-signal prompt before 
 - **Faithful.** It never changes your intent, scope, numbers or constraints. Missing facts are flagged, not invented.
 - **Selective.** Venting, "yes", "you decide", single-step tweaks and already-clear messages are skipped silently. Only substantive but vague tasks are rewritten.
 - **Short.** The output is one paragraph plus one confirmation line, not a template or a lecture.
-- **Next-step ready (optional).** Omitted by default; only when a concrete, high-value follow-up genuinely exists after completing a task—or after handing you a concrete offline/external step whose return prompt is predictable—it can append one ready-to-copy next prompt (or 2–3 short options at a real fork) grounded in the current context and loaded memory or rules.
+- **Next-step ready (optional).** Omitted by default; only when a concrete, high-value follow-up genuinely exists after completing a task—or after handing you a concrete offline/external step whose return prompt is predictable—it appends **one** single highest-value, ready-to-copy next prompt drafted to the same prompt-optimization quality bar (grounded in current context, domain terminology, observable checks, and loaded memory or rules).
 - **Any language.** The rewrite and the confirmation line follow the language you wrote in.
 - **Works across agents.** The skill itself runs in Claude Code, Codex, Pi, Cursor, Grok and Antigravity. Optional hooks or extensions make it trigger automatically in Antigravity, Claude Code, Codex and Pi.
 
@@ -43,7 +43,7 @@ The rewrite applies a few ideas drawn from public advice on prompting current mo
 
 ### Post-turn next-step suggestions
 
-When `next` is enabled and a concrete, high-value follow-up genuinely exists—either after completing a substantive task or after handing you a concrete offline/external action to complete and return with results (such as taking listed screenshots or gathering files)—the agent appends one ready-to-copy prompt at the end of the reply in plain text (or a `- ` bullet list with 2–3 short options when there is a real fork), grounded in what was just done, the handed-off action, remaining checks/risks, and any history or project rules already loaded in the session.
+When `next` is enabled and a concrete, high-value follow-up genuinely exists—either after completing a substantive task or after handing you a concrete offline/external action to complete and return with results (such as taking listed screenshots or gathering files)—the agent appends **exactly one** single highest-value, ready-to-copy prompt at the end of the reply as plain text (never a bulleted list of 2+ options), drafted to the same prompt-optimization quality bar as Section 2 and grounded in what was just done, the handed-off action, remaining checks/risks, and any history or project rules already loaded in the session.
 
 When the context supports them, the prompt names the environment, the workflow from entry to outcome, the integrations and regressions to check, and the evidence or files to return. It carries forward existing approval conditions and stays as narrow as the confirmed next action.
 

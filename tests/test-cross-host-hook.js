@@ -381,6 +381,10 @@ try {
     claudeSkillAware.includes('canonical English terms') &&
     claudeSkillAware.includes('expand cleanly as needed for domain-heavy asks') &&
     claudeSkillAware.includes('never invent uninstalled skills') &&
+    claudeSkillAware.includes('exactly 1') &&
+    claudeSkillAware.includes('NEVER give 2 or more options') &&
+    claudeSkillAware.includes('same quality bar as prompt rewriting') &&
+    !claudeSkillAware.includes('2–3') &&
     claudeSkillAware.includes('clearly matching installed skill listed in the current session'),
     'claude host injects /skill-name syntax, domain terminology and adaptive density in router and next-step'
   );
@@ -398,6 +402,10 @@ try {
     codexSkillAware.includes('canonical English terms') &&
     codexSkillAware.includes('expand cleanly as needed for domain-heavy asks') &&
     codexSkillAware.includes('never invent uninstalled skills') &&
+    codexSkillAware.includes('exactly 1') &&
+    codexSkillAware.includes('NEVER give 2 or more options') &&
+    codexSkillAware.includes('same quality bar as prompt rewriting') &&
+    !codexSkillAware.includes('2–3') &&
     codexSkillAware.includes('clearly matching installed skill listed in the current session'),
     'codex host injects $skill-name syntax, domain terminology and adaptive density in router and next-step'
   );

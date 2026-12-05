@@ -531,6 +531,10 @@ try {
       skillAwareSec.includes('expand cleanly as needed for domain-heavy asks') &&
       skillAwareSec.includes('never invent uninstalled skills') &&
       skillAwareSec.includes('override a user-specified skill') &&
+      skillAwareSec.includes('exactly 1') &&
+      skillAwareSec.includes('NEVER give 2 or more options') &&
+      skillAwareSec.includes('same quality bar as prompt rewriting') &&
+      !skillAwareSec.includes('2–3') &&
       skillAwareSec.includes('clearly matching installed skill listed in the current session'),
       'Pi extension injects /skill:<name> guidance, domain terminology and adaptive density in router and next-step'
     );

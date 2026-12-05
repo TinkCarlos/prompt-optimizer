@@ -2205,6 +2205,10 @@ try {
       skillAwareRouter.includes('expand cleanly as needed for domain-heavy asks') &&
       skillAwareRouter.includes('never invent uninstalled skills') &&
       skillAwareRouter.includes('override a user-specified skill') &&
+      skillAwareRouter.includes('exactly 1') &&
+      skillAwareRouter.includes('NEVER give 2 or more options') &&
+      skillAwareRouter.includes('same quality bar as prompt rewriting') &&
+      !skillAwareRouter.includes('2–3') &&
       skillAwareRouter.includes('clearly matching installed skill listed in the current session'),
       '41.1 Router and next-step include installed-skill matching, domain terminology, adaptive density, scope isolation and guardrails'
     );
