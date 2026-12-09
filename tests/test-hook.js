@@ -97,7 +97,7 @@ try {
     initialNumSteps: 4,
     lastUserInput: '<USER_REQUEST>\n同意，把时间改成最近3个月\n</USER_REQUEST>',
   });
-  assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '4. Expected pending-reply on confirmation');
+  assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && Buffer.byteLength(getInjectedText(res)) <= 900, '4. Expected compact pending-reply on confirmation');
 
   // 5. Subsequent new task triggers [PROMPT-OPTIMIZER ROUTER] again
   writeConvATx([
@@ -517,16 +517,15 @@ try {
     const bothText = getInjectedText(res);
     assert(
       bothText.includes('[PROMPT-OPTIMIZER ROUTER]') &&
-      bothText.includes('FIRST—before calling tools') &&
-      bothText.includes('prefer REWRITE') &&
+      bothText.includes('Before any tool') &&
+      bothText.includes('exactly one blocking gap') &&
       bothText.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
       bothText.includes('Before ending your final reply') &&
-      bothText.includes('ALWAYS append this block') &&
-      bothText.includes('AFTER any closing risk/skipped-check notes') &&
-      bothText.includes('never suggest just for the sake of suggesting') &&
-      bothText.includes('concrete offline/external action') &&
-      bothText.includes('open-ended clarifying questions'),
-      '26a.1 ROUTER + optional NEXT-STEP'
+      bothText.includes('after any closing notes: blank line, `---`, a bold label (put any prerequisite user action in it), blank line') &&
+      bothText.includes('otherwise stay silent') &&
+      bothText.includes('section 5 of') &&
+      Buffer.byteLength(bothText) <= 900,
+      '26a.1 ROUTER + optional NEXT-STEP stay compact pointers'
     );
 
     writeNTx([
@@ -2187,30 +2186,28 @@ try {
     }));
     assert(afterStatusConfirm.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '40f.2 /prompt-optimizer status must preserve explicitRewrite');
 
-    // 41. Skill-aware rewrite and next-step guidance
+    // 41. Injections are pointers; the detailed rewrite/next-step rules must live in SKILL.md.
+    const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
     const skillAwareRouter = getInjectedText(runHook({
       conversationId: 'conv-skill-aware',
       initialNumSteps: 1,
       lastUserInput: '帮我把登录页做得更有质感一点',
     }));
     assert(
-      skillAwareRouter.includes('/skill-name') &&
-      skillAwareRouter.includes('prefer naming the single best-fitting skill') &&
-      skillAwareRouter.includes("task's current maturity") &&
-      skillAwareRouter.includes('adjacent-stage skills exist') &&
-      skillAwareRouter.includes('without sacrificing stated product positioning') &&
-      skillAwareRouter.includes('conditions do not bleed together') &&
-      skillAwareRouter.includes('cross-domain practitioner terms') &&
-      skillAwareRouter.includes('canonical English terms') &&
-      skillAwareRouter.includes('expand cleanly as needed for domain-heavy asks') &&
-      skillAwareRouter.includes('never invent uninstalled skills') &&
-      skillAwareRouter.includes('override a user-specified skill') &&
+      skillAwareRouter.includes('section 1 of') &&
+      skillAwareRouter.includes('section 5 of') &&
       skillAwareRouter.includes('exactly 1') &&
-      skillAwareRouter.includes('NEVER give 2 or more options') &&
-      skillAwareRouter.includes('same quality bar as prompt rewriting') &&
-      !skillAwareRouter.includes('2–3') &&
-      skillAwareRouter.includes('clearly matching installed skill listed in the current session'),
-      '41.1 Router and next-step include installed-skill matching, domain terminology, adaptive density, scope isolation and guardrails'
+      skillAwareRouter.includes('SKILL.md') &&
+      Buffer.byteLength(skillAwareRouter) <= 900 &&
+      Buffer.byteLength(skillText) <= 11526 &&
+      [
+        'prefer naming the single best-fitting skill', "task's current stage", 'adjacent-stage skills also exist',
+        'without sacrificing stated product positioning', 'so their conditions do not bleed together', 'practitioner vocabulary',
+        'canonical English term', 'expand cleanly as needed', 'Never invent uninstalled skill names', 'override a user-specified skill',
+        'exactly 1', 'never give 2 or more options', 'same quality bar as Section 2', 'One gap, one question',
+        '"start the project"', '"deploy"', 'never downgrading settled specs',
+      ].every((s) => skillText.includes(s)),
+      '41.1 Router/next-step point to SKILL.md sections, which keep skill matching, terminology, density, scope isolation and guardrails'
     );
     const skillAwareExplicit = getInjectedText(runHook({
       conversationId: 'conv-skill-aware-exp',
@@ -2219,14 +2216,10 @@ try {
     }));
     assert(
       skillAwareExplicit.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
-      skillAwareExplicit.includes('/skill-name') &&
-      skillAwareExplicit.includes('prefer naming the single best-fitting skill') &&
-      skillAwareExplicit.includes('without sacrificing stated product positioning') &&
-      skillAwareExplicit.includes('cross-domain practitioner terms') &&
-      skillAwareExplicit.includes('canonical English terms') &&
-      skillAwareExplicit.includes('expand cleanly as needed for domain-heavy asks') &&
-      skillAwareExplicit.includes('never invent uninstalled skills'),
-      '41.2 Explicit rewrite includes installed-skill matching, domain terminology, adaptive density, scope isolation and guardrails'
+      skillAwareExplicit.includes('sections 2–3') &&
+      skillAwareExplicit.includes('Do not execute the task') &&
+      Buffer.byteLength(skillAwareExplicit) <= 400,
+      '41.2 Explicit rewrite points to SKILL.md sections 2–3 without executing'
     );
 
     // 42. Multi-turn follow-up router salience, ordering, and long-turn reminder wording
@@ -2272,8 +2265,9 @@ try {
       mtTurn2.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
       mtTurn2.includes('[PROMPT-OPTIMIZER ROUTER]') &&
       mtTurn2.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < mtTurn2.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
-      mtTurn2.includes('NEW USER TURN (follow-up in an ongoing conversation)') &&
-      mtTurn2.includes('Do NOT auto-SKIP a follow-up'),
+      mtTurn2.includes('NEW USER TURN (follow-up)') &&
+      mtTurn2.includes('prior context does not make a vague follow-up concrete') &&
+      Buffer.byteLength(mtTurn2) <= 900,
       '42.3 Turn 2+ emits follow-up anti-momentum reset and places ROUTER last'
     );
 

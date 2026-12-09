@@ -98,20 +98,19 @@ try {
     assert(
       section &&
       section.includes('[PROMPT-OPTIMIZER ROUTER]') &&
-      section.includes('FIRST—before calling tools') &&
-      section.includes('prefer REWRITE')
+      section.includes('Before any tool') &&
+      section.includes('exactly one blocking gap → ask that one question') &&
+      section.includes('section 1 of /mock/skills/prompt-optimizer/SKILL.md')
     );
     assert(
       section.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
       section.includes('Before ending your final reply') &&
-      section.includes('ALWAYS append this block') &&
-      section.includes('AFTER any closing risk/skipped-check notes') &&
-      section.includes('never suggest just for the sake of suggesting') &&
-      section.includes('concrete offline/external action') &&
-      section.includes('open-ended clarifying questions')
+      section.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md') &&
+      section.includes('after any closing notes: blank line, `---`, a bold label (put any prerequisite user action in it), blank line') &&
+      section.includes('exactly 1') &&
+      section.includes('otherwise stay silent') &&
+      Buffer.byteLength(section) <= 900
     );
-    assert(section.includes('/mock/skills/prompt-optimizer/SKILL.md'));
-    assert(section.includes('follow-up turns'));
   }
 
   // 2. Pending confirmation detection via getBranch() across languages & skipping thinking/empty assistant entries.
@@ -142,7 +141,14 @@ try {
     ]);
     h.emit('session_start', {});
     const { section } = h.runTurn('同意');
-    assert(section && section.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), `Expected PENDING-REPLY for: ${replyText}`);
+    assert(
+      section &&
+      section.includes('[PROMPT-OPTIMIZER PENDING-REPLY]') &&
+      section.includes('section 1 of /mock/skills/prompt-optimizer/SKILL.md') &&
+      section.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md') &&
+      Buffer.byteLength(section) <= 900,
+      `Expected compact PENDING-REPLY + NEXT-STEP referencing custom skillPath for: ${replyText}`
+    );
   }
 
   // 3. "raw:" bypasses even during pending confirmation and clears any prior section.
@@ -181,8 +187,8 @@ try {
     ]);
     h.emit('session_start', {});
     const { section } = h.runTurn('第一页和第三页太普通了，帮我改得更有质感一点');
-    assert(section && section.includes('[PROMPT-OPTIMIZER ROUTER]'));
-    assert(section.includes('NEW USER TURN (follow-up in an ongoing conversation)') && section.includes('Do NOT auto-SKIP a follow-up'));
+    assert(section && section.includes('[PROMPT-OPTIMIZER ROUTER]') && Buffer.byteLength(section) <= 900);
+    assert(section.includes('NEW USER TURN (follow-up)') && section.includes('prior context does not make a vague follow-up concrete'));
   }
 
   // 5. Silent paths clear stale sections; actionable follow-ups get NEXT-STEP only; false-positive footer is not treated as pending confirmation.
@@ -516,27 +522,35 @@ try {
     });
     assert(hStatus.runTurn('approve').section.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
 
+    const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+    assert(
+      Buffer.byteLength(skillText) <= 11526 &&
+      [
+        '`/skill:<name>`', 'One gap, one question', '"start the project"', '"deploy"',
+        'never downgrading settled specs', 'practitioner vocabulary', 'exactly 1',
+      ].every((s) => skillText.includes(s)),
+      'SKILL.md holds Pi skill syntax, ONE_GAP examples and rules within budget'
+    );
+    assert(ext.nextStepInstruction().includes('section 5 of'), '0-arg nextStepInstruction falls back cleanly');
+
     const hSkillAware = createHarness();
     hSkillAware.emit('session_start', {});
     const skillAwareSec = hSkillAware.runTurn('帮我把登录页做得更有高级感').section;
     assert(
-      skillAwareSec.includes('`/skill:<name>`') &&
-      skillAwareSec.includes('prefer naming the single best-fitting skill') &&
-      skillAwareSec.includes("task's current maturity") &&
-      skillAwareSec.includes('adjacent-stage skills exist') &&
-      skillAwareSec.includes('without sacrificing stated product positioning') &&
-      skillAwareSec.includes('conditions do not bleed together') &&
-      skillAwareSec.includes('cross-domain practitioner terms') &&
-      skillAwareSec.includes('canonical English terms') &&
-      skillAwareSec.includes('expand cleanly as needed for domain-heavy asks') &&
-      skillAwareSec.includes('never invent uninstalled skills') &&
-      skillAwareSec.includes('override a user-specified skill') &&
-      skillAwareSec.includes('exactly 1') &&
-      skillAwareSec.includes('NEVER give 2 or more options') &&
-      skillAwareSec.includes('same quality bar as prompt rewriting') &&
-      !skillAwareSec.includes('2–3') &&
-      skillAwareSec.includes('clearly matching installed skill listed in the current session'),
-      'Pi extension injects /skill:<name> guidance, domain terminology and adaptive density in router and next-step'
+      skillAwareSec.includes('section 1 of /mock/skills/prompt-optimizer/SKILL.md') &&
+      skillAwareSec.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md') &&
+      skillAwareSec.includes('exactly one blocking gap') &&
+      skillAwareSec.includes('blank line') &&
+      skillAwareSec.includes('prerequisite user action') &&
+      Buffer.byteLength(skillAwareSec) <= 900,
+      'Pi extension injects compact pointer-only router and next-step referencing SKILL.md'
+    );
+    const piActionOnly = hSkillAware.runTurn('you decide').section;
+    assert(
+      piActionOnly &&
+      !piActionOnly.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+      piActionOnly.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md'),
+      'Pi actionable-only turn propagates custom skillPath to nextStepInstruction'
     );
     assert(
       skillAwareSec.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
@@ -552,8 +566,9 @@ try {
     const piFollowUpSec = hSkillAware.runTurn('顺便把注册页也调得更顺滑一点').section;
     assert(
       piFollowUpSec.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < piFollowUpSec.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
-      piFollowUpSec.includes('NEW USER TURN (follow-up in an ongoing conversation)') &&
-      piFollowUpSec.includes('Do NOT auto-SKIP a follow-up'),
+      piFollowUpSec.includes('NEW USER TURN (follow-up)') &&
+      piFollowUpSec.includes('prior context does not make a vague follow-up concrete') &&
+      Buffer.byteLength(piFollowUpSec) <= 900,
       'Pi follow-up emits anti-momentum reset and places ROUTER last'
     );
   }

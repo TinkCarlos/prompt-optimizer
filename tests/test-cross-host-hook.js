@@ -25,23 +25,24 @@ function context(host, payload) {
 }
 
 try {
-  // Claude Code: a vague task is routed with NEXT-STEP enabled by default, and the skill path points at the Claude skills folder.
+  // Claude Code: a vague task is routed with pointer-only NEXT-STEP + ROUTER, pointing at the Claude skills folder.
   let ctx = context('claude', { session_id: 's1', prompt: 'make a deck introducing the new product' });
   assert(
     ctx.includes('[PROMPT-OPTIMIZER ROUTER]') &&
     ctx.includes('REWRITE') &&
     ctx.includes('SKIP') &&
-    ctx.includes('FIRST—before calling tools') &&
-    ctx.includes('prefer REWRITE')
+    ctx.includes('Before any tool') &&
+    ctx.includes('exactly one blocking gap → ask that one question') &&
+    ctx.includes('section 1 of')
   );
   assert(
     ctx.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
     ctx.includes('Before ending your final reply') &&
-    ctx.includes('ALWAYS append this block') &&
-    ctx.includes('AFTER any closing risk/skipped-check notes') &&
-    ctx.includes('never suggest just for the sake of suggesting') &&
-    ctx.includes('concrete offline/external action') &&
-    ctx.includes('open-ended clarifying questions')
+    ctx.includes('section 5 of') &&
+    ctx.includes('after any closing notes: blank line, `---`, a bold label (put any prerequisite user action in it), blank line') &&
+    ctx.includes('exactly 1') &&
+    ctx.includes('otherwise stay silent') &&
+    Buffer.byteLength(ctx) <= 900
   );
   assert(ctx.includes(path.join('.claude', 'skills', 'prompt-optimizer', 'SKILL.md')));
   assert(!context('claude', { session_id: 's1b', prompt: 'you decide' }).includes('[PROMPT-OPTIMIZER ROUTER]') && context('claude', { session_id: 's1b', prompt: 'you decide' }).includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
@@ -93,9 +94,9 @@ try {
     assert.strictEqual(run('codex', { session_id: 's4', prompt }), '', prompt);
   }
 
-  // Follow-up multi-turn router text explicitly covers follow-up turns (not only Turn 1).
+  // Pointer-only router delegates follow-up and multi-turn rules to section 1 of SKILL.md.
   const multiCtx = context('codex', { session_id: 's-multi', prompt: '开头几个模块太普通了，换个酷炫的样式' });
-  assert(multiCtx.includes('[PROMPT-OPTIMIZER ROUTER]') && multiCtx.includes('follow-up turns'), 'Expected follow-up turn guidance in ROUTER');
+  assert(multiCtx.includes('[PROMPT-OPTIMIZER ROUTER]') && multiCtx.includes('section 1 of') && Buffer.byteLength(multiCtx) <= 900, 'Expected compact pointer-only ROUTER');
 
   // /skill, $skill or @file followed by a real task body must enter ROUTER.
   for (const [idx, prompt] of [
@@ -367,47 +368,40 @@ try {
   assert.strictEqual(run('codex', { session_id: 's-codex-keep', hook_event_name: 'Stop', turn_id: 't2', last_assistant_message: 'Deck finalized.' }), '');
   assert.strictEqual(run('codex', { session_id: 's-codex-keep', turn_id: 't3', prompt: 'make another deck' }), '');
 
+  const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  assert(
+    Buffer.byteLength(skillText) <= 11526 &&
+    [
+      '`/name`', '`$name`', '`/skill:<name>`', 'One gap, one question', '"start the project"', '"deploy"',
+      'never downgrading settled specs', 'prefer naming the single best-fitting skill', 'practitioner vocabulary',
+      'canonical English term', 'exactly 1', 'never give 2 or more options', 'same quality bar as Section 2',
+    ].every((s) => skillText.includes(s)),
+    'SKILL.md holds all pointer-referenced routing, ONE_GAP, terminology and next-step rules within size budget'
+  );
+
   context('claude', { session_id: 's-claude-skill-aware', prompt: '/prompt-optimizer next on' });
   const claudeSkillAware = context('claude', { session_id: 's-claude-skill-aware', prompt: '帮我重新设计登录页' });
   assert(
-    claudeSkillAware.includes('`/skill-name`') &&
-    !claudeSkillAware.includes('`$skill-name`') &&
-    claudeSkillAware.includes('prefer naming the single best-fitting skill') &&
-    claudeSkillAware.includes("task's current maturity") &&
-    claudeSkillAware.includes('adjacent-stage skills exist') &&
-    claudeSkillAware.includes('without sacrificing stated product positioning') &&
-    claudeSkillAware.includes('conditions do not bleed together') &&
-    claudeSkillAware.includes('cross-domain practitioner terms') &&
-    claudeSkillAware.includes('canonical English terms') &&
-    claudeSkillAware.includes('expand cleanly as needed for domain-heavy asks') &&
-    claudeSkillAware.includes('never invent uninstalled skills') &&
-    claudeSkillAware.includes('exactly 1') &&
-    claudeSkillAware.includes('NEVER give 2 or more options') &&
-    claudeSkillAware.includes('same quality bar as prompt rewriting') &&
-    !claudeSkillAware.includes('2–3') &&
-    claudeSkillAware.includes('clearly matching installed skill listed in the current session'),
-    'claude host injects /skill-name syntax, domain terminology and adaptive density in router and next-step'
+    claudeSkillAware.includes(path.join('.claude', 'skills', 'prompt-optimizer', 'SKILL.md')) &&
+    claudeSkillAware.includes('section 1 of') &&
+    claudeSkillAware.includes('section 5 of') &&
+    claudeSkillAware.includes('exactly one blocking gap') &&
+    claudeSkillAware.includes('blank line') &&
+    claudeSkillAware.includes('prerequisite user action') &&
+    Buffer.byteLength(claudeSkillAware) <= 900,
+    'claude host injects compact pointer-only router and next-step referencing Claude SKILL.md'
   );
   context('codex', { session_id: 's-codex-skill-aware', prompt: '/prompt-optimizer next on' });
   const codexSkillAware = context('codex', { session_id: 's-codex-skill-aware', turn_id: 't1', prompt: '帮我重新设计登录页' });
   assert(
-    codexSkillAware.includes('`$skill-name`') &&
-    !codexSkillAware.includes('`/skill-name`') &&
-    codexSkillAware.includes('prefer naming the single best-fitting skill') &&
-    codexSkillAware.includes("task's current maturity") &&
-    codexSkillAware.includes('adjacent-stage skills exist') &&
-    codexSkillAware.includes('without sacrificing stated product positioning') &&
-    codexSkillAware.includes('conditions do not bleed together') &&
-    codexSkillAware.includes('cross-domain practitioner terms') &&
-    codexSkillAware.includes('canonical English terms') &&
-    codexSkillAware.includes('expand cleanly as needed for domain-heavy asks') &&
-    codexSkillAware.includes('never invent uninstalled skills') &&
-    codexSkillAware.includes('exactly 1') &&
-    codexSkillAware.includes('NEVER give 2 or more options') &&
-    codexSkillAware.includes('same quality bar as prompt rewriting') &&
-    !codexSkillAware.includes('2–3') &&
-    codexSkillAware.includes('clearly matching installed skill listed in the current session'),
-    'codex host injects $skill-name syntax, domain terminology and adaptive density in router and next-step'
+    codexSkillAware.includes(path.join('.codex', 'skills', 'prompt-optimizer', 'SKILL.md')) &&
+    codexSkillAware.includes('section 1 of') &&
+    codexSkillAware.includes('section 5 of') &&
+    codexSkillAware.includes('exactly one blocking gap') &&
+    codexSkillAware.includes('blank line') &&
+    codexSkillAware.includes('prerequisite user action') &&
+    Buffer.byteLength(codexSkillAware) <= 900,
+    'codex host injects compact pointer-only router and next-step referencing Codex SKILL.md'
   );
 
   // Multi-turn follow-up router salience, ordering, and anti-momentum reset
@@ -430,8 +424,9 @@ try {
   });
   assert(
     claudeFollowUp.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < claudeFollowUp.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
-    claudeFollowUp.includes('NEW USER TURN (follow-up in an ongoing conversation)') &&
-    claudeFollowUp.includes('Do NOT auto-SKIP a follow-up'),
+    claudeFollowUp.includes('NEW USER TURN (follow-up)') &&
+    claudeFollowUp.includes('prior context does not make a vague follow-up concrete') &&
+    Buffer.byteLength(claudeFollowUp) <= 900,
     'Claude follow-up emits anti-momentum reset and places ROUTER last'
   );
   const codexFollowUp = context('codex', {
@@ -442,8 +437,9 @@ try {
   });
   assert(
     codexFollowUp.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < codexFollowUp.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
-    codexFollowUp.includes('NEW USER TURN (follow-up in an ongoing conversation)') &&
-    codexFollowUp.includes('Do NOT auto-SKIP a follow-up'),
+    codexFollowUp.includes('NEW USER TURN (follow-up)') &&
+    codexFollowUp.includes('prior context does not make a vague follow-up concrete') &&
+    Buffer.byteLength(codexFollowUp) <= 900,
     'Codex follow-up emits anti-momentum reset and places ROUTER last'
   );
 

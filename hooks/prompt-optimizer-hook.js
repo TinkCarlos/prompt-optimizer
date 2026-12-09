@@ -424,64 +424,29 @@ function wrapContext(text, eventName) {
   };
 }
 
+// Pointer-only injections: the rules live in SKILL.md, so each turn pays ~360–800 B instead of ~7 KB.
 function gateInstruction(isExplicit, optimizeOnly = false, isFollowUp = false) {
-  const format = optimizeOnly
-    ? 'Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.'
-    : 'Use only the localized heading, one blockquote paragraph, and one confirmation line (approve / edit / use original). If explicitly asked to optimize without executing, output plain prompt text only, with no heading, blockquote, confirmation line, or next-step suggestion. A business task that first asks for a restatement or confirmation is not an optimize-only request.';
-  const skillSyntaxHint = HOST === 'codex' ? '`$skill-name`' : '`/skill-name`';
-  const summary = [
-    '- Preserve 100% of intent, ambition, scope, deliverable, constraints and exact identifiers; cut only irrelevant material and retain IDs needed for copying.',
-    '- Separate the goal from the current flow or workaround without dropping required methods. When relevant, name pass/fail checks and first-hand evidence (actual run output, measured comparisons or screenshots).',
-    '- Go deeper in scope without expanding it: elevate colloquial feel/symptoms into precise domain and cross-domain practitioner terms (adding canonical English terms in parentheses for non-English prompts when they anchor the exact mechanism, without buzzword stuffing), framing open candidate mechanisms as options to evaluate. Do not invent requirements, causes, or a stack.',
-    `- Check the session's installed skills and prefer naming the single best-fitting skill (when the user did not already name one) if one clearly matches the task's current maturity (rough/ambiguous requirements → clarification/discussion; concrete feature/refactor → implementation; bugs → debugging; UI polish → design; review/testing → review/test), using ${skillSyntaxHint} (or the exact backticked skill name when copying elsewhere) while keeping the concrete goal, domain terms and verification criteria explicit. Still optional: omit when no installed skill genuinely fits or two equally valid skills truly conflict (do not drop a clear stage-appropriate skill just because adjacent-stage skills exist), and never invent uninstalled skills, force an unrelated skill, or override a user-specified skill.`,
-    '- For coding and bug fixes, ask for the minimal complete change in engineering implementation without sacrificing stated product positioning or interaction design just to reuse existing views; for bugs, reproduce on the real path, fix the verified root cause rather than opting for a minimal band-aid, and verify on that path.',
-    '- For a narrated workflow or consequential ambiguity, ask the executor to restate the goal and workflow in plain language and wait; ask one focused question if a blocking decision is missing.',
-    "- Write one dense natural paragraph in the user's language (1–3 sentences for simple asks; expand cleanly as needed for domain-heavy asks without sub-headings or `---` dividers), keeping each target page/view/state scope explicit when merging multiple requests so conditions do not bleed together, with no boilerplate or implementation micromanagement.",
-  ];
+  const format = optimizeOnly ? ' Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.' : '';
   if (isExplicit) {
-    return [
-      '[PROMPT-OPTIMIZER EXPLICIT]',
-      `The user explicitly requested a prompt rewrite. Skip the REWRITE/SKIP routing and follow ${SKILL_PATH} (sections 2 and 3) directly.`,
-      ...summary,
-      format,
-      'Do not execute the task or modify files.',
-    ].join('\n');
+    return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing: read ${SKILL_PATH} and follow sections 2–3.${format} Do not execute the task or modify files.`;
   }
-  const leadLines = isFollowUp
-    ? [
-        'NEW USER TURN (follow-up in an ongoing conversation): this overrides any prior turn\'s "do not re-run prompt rewriting" reminder. STOP—before calling ANY tool (including memory lookups, codebase reads, or web searches) or planning—and explicitly decide REWRITE or SKIP for this new message first.',
-        '- Do NOT auto-SKIP a follow-up just because the repo, topic, or prior task is already in context: if this follow-up adds a new goal/constraint, complains about speed/behavior, shifts direction, reports another bug, or gives a broad task after `/skill` without explicit scope, acceptance criteria, and verification, you MUST choose REWRITE (grounded in established context).',
-      ]
-    : [
-        "FIRST—before calling tools (including memory lookups, codebase reads, or web searches) or planning—silently decide from context whether the user's latest message is worth rewriting: REWRITE or SKIP (for both Turn 1 and follow-up turns). An explicit request to rewrite a prompt goes straight to rewriting; naming this skill in a question does not.",
-      ];
+  const lead = isFollowUp
+    ? 'NEW USER TURN (follow-up): decide again; prior context does not make a vague follow-up concrete. '
+    : '';
   return [
     '[PROMPT-OPTIMIZER ROUTER]',
-    ...leadLines,
-    '- REWRITE for substantive work that is vague, subjective, colloquial or lacks clear scope, criteria, method or verification (including follow-up changes, pasted errors or screenshots with broad instructions). A list or screenshot alone does not establish clear acceptance; when unsure on substantive work, prefer REWRITE. Ground follow-ups in established context.',
-    "- SKIP for non-actionable venting or chat; pure confirmations, choices, delegations or nudges; a clear one-step edit or single-fact lookup; pure meta questions about this tool's current status, issues or workings with no new build/design/fix work; a fully concrete request; or a bare/concrete skill or command call (vague tasks after `/skill`, `$skill`, or `@file` still evaluate for REWRITE with the reference kept intact). A vague request to modify or improve the skill itself still evaluates for REWRITE. On SKIP: do not read SKILL.md or mention routing; act normally.",
-    `- On REWRITE, do not investigate the codebase or call other tools first. Read ${SKILL_PATH} and follow it. Do not execute the task or modify files.`,
-    ...summary,
-    format,
+    `${lead}Before any tool, decide: SKIP (chat, ack, concrete or one-step ask) → just act; exactly one blocking gap → ask that one question; vague substantive work → REWRITE (full criteria: section 1 of ${SKILL_PATH}; read it only on REWRITE), output the rewrite, wait.${format}`,
   ].join('\n');
 }
 
 function nextStepInstruction() {
-  return [
-    '[PROMPT-OPTIMIZER NEXT-STEP]',
-    'Before ending your final reply (even after long tool runs, plan-to-execution handoffs, or context compaction), check whether an obvious, high-value next prompt grounded in context and loaded session memory/rules exists: (a) after substantive work with concrete remaining verification, unverified risks, uncommitted/unpushed changes, or natural follow-up steps, or (b) after handing the user a concrete offline/external action to complete and return with results (draft the exact return prompt naming items, counts, and next action). When it exists, ALWAYS append this block at the very end—AFTER any closing risk/skipped-check notes (such as Ponytail summaries)—and never let a closing note replace it or bury it in prose.',
-    '- Omit completely (stay silent, never suggest just for the sake of suggesting) only when the task is truly self-contained with no remaining checks, risks, or natural follow-up, during optimized-prompt confirmation turns, when asking open-ended clarifying questions, when blocked on login/payment, or for chit-chat/config/trivial Q&A.',
-    '- Output **exactly 1** single highest-value next-step prompt—NEVER give 2 or more options or a bulleted choice list. If multiple directions exist, commit to the single highest-leverage next step grounded in context (e.g. closing unverified risks before committing/deploying).',
-    '- Draft that single prompt using the same quality bar as prompt rewriting (section 2 of SKILL.md): carry over confirmed targets, exact paths/symbols/counts, environments, real samples, and authorization boundaries; elevate vague follow-ups into precise domain/cross-domain practitioner terms (with canonical English terms in parentheses for non-English prompts when they anchor the mechanism, without buzzword stuffing); name an observable pass/fail check and concrete first-hand evidence to return; and keep coding/debugging rigor (real-path root cause, minimal complete change, non-regression baseline proof) without inventing requirements or unconfirmed stacks.',
-    `- When a clearly matching installed skill listed in the current session adds value for the pending stage, prefer naming that single skill in the next-step prompt (using ${HOST === 'codex' ? '`$skill-name`' : '`/skill-name`'}, or the exact backticked skill name if unclear; never invent skills, force a weak match, or enumerate internal sub-skills for playbook skills like \`/poteto-mode\`) while keeping the concrete action, target and expected check explicit.`,
-    "- Format: `---` and one short bold localized label, followed by **1 single** dense plain-text paragraph in the user's language and voice (ready to copy and send as-is). Plain text only—no `- ` option lists, no `###`, `>`, or code fences.",
-  ].join('\n');
+  return `[PROMPT-OPTIMIZER NEXT-STEP]\nBefore ending your final reply, apply section 5 of ${SKILL_PATH}: if a high-value next step remains, append after any closing notes: blank line, \`---\`, a bold label (put any prerequisite user action in it), blank line, then exactly 1 plain-text next prompt; otherwise stay silent.`;
 }
 
 function nextStepRefreshInstruction(afterCompaction) {
   const lead = afterCompaction
-    ? 'Context was compacted—restoring the active end-of-turn next-step reminder (for this in-progress turn only—resume prompt routing on the next user message):'
-    : 'Long-turn reminder (keep this active when you write your final reply; for this in-progress turn only—resume prompt routing on the next user message):';
+    ? 'Context was compacted (this turn only; resume prompt routing on the next user message):'
+    : 'Long-turn reminder (this turn only; resume prompt routing on the next user message):';
   return `${lead}\n${nextStepInstruction()}`;
 }
 
@@ -580,14 +545,7 @@ function checkCodexStop(payload, session) {
 }
 
 function pendingReplyInstruction() {
-  return [
-    '[PROMPT-OPTIMIZER PENDING-REPLY]',
-    'The user is replying to the optimized prompt you showed in the previous turn. Handle it as follows:',
-    '1. If they approve (optionally adding details): execute the original task with the final optimized prompt right away; do not optimize again.',
-    '2. If they ask for the original wording ("use original", "raw", "skip"): execute the task exactly as originally written.',
-    '3. If they request edits and want to review again: output the revised optimized prompt in the same format and wait (if they say "edit and just run it", run it directly).',
-    `4. If they clearly start an unrelated new task: apply [PROMPT-OPTIMIZER ROUTER] to it silently; read ${SKILL_PATH} only if it is worth rewriting, otherwise just handle it.`,
-  ].join('\n');
+  return `[PROMPT-OPTIMIZER PENDING-REPLY]\nThe user is answering your optimized prompt: approve → run it now, no re-optimizing; original/raw → run the original; edits → show the revised prompt and wait (run it if told to); unrelated new task → route it per section 1 of ${SKILL_PATH}.`;
 }
 
 function classifyNonTask(text) {

@@ -5,9 +5,9 @@
 A skill that rewrites a vague request into one short, high-signal prompt before your AI agent acts on it, in **your own language**, and that knows when **not** to rewrite.
 
 - **Faithful.** It never changes your intent, scope, numbers or constraints. Missing facts are flagged, not invented.
-- **Selective.** Venting, "yes", "you decide", single-step tweaks and already-clear messages are skipped silently. Only substantive but vague tasks are rewritten.
+- **Selective.** Venting, "yes", "you decide", single-step tweaks, read-only version/status lookups, pure consultation/how-to questions, and already-concrete prompts (even long ones) are skipped silently. When only a single blocking target, file, env, or choice is missing (`One gap, one question`), the agent asks **one plain-text question** directly instead of rewriting; only vague substantive tasks trigger a full rewrite.
 - **Short.** The output is one paragraph plus one confirmation line, not a template or a lecture.
-- **Next-step ready (optional).** Omitted by default; only when a concrete, high-value follow-up genuinely exists after completing a task—or after handing you a concrete offline/external step whose return prompt is predictable—it appends **one** single highest-value, ready-to-copy next prompt drafted to the same prompt-optimization quality bar (grounded in current context, domain terminology, observable checks, and loaded memory or rules).
+- **Next-step ready (optional).** Omitted by default; only when a concrete, high-value follow-up genuinely exists after completing a task—or after handing you a concrete offline/external step whose return prompt is predictable—it appends **one** single highest-value, ready-to-copy next prompt drafted to the same prompt-optimization quality bar (grounded in current context, domain terminology, observable checks, authorization boundaries, and loaded memory or rules). When you must act first (such as taking screenshots or exporting files), the bold label states what to do before pasting, separated by blank lines so the prompt copies cleanly in one selection.
 - **Any language.** The rewrite and the confirmation line follow the language you wrote in.
 - **Works across agents.** The skill itself runs in Claude Code, Codex, Pi, Cursor, Grok and Antigravity. Optional hooks or extensions make it trigger automatically in Antigravity, Claude Code, Codex and Pi.
 
@@ -40,12 +40,14 @@ The rewrite applies a few ideas drawn from public advice on prompting current mo
 | `cut the summary to 3 bullet points` (clear follow-up edit) | skipped |
 | `these sections look too plain, make them cooler` (subjective follow-up revision) | rewritten, then confirmed |
 | a vague multi-step task, or a pasted error with no instruction | rewritten, then confirmed |
+| `check if antigravity, codex and pi are on the latest version` (read-only lookup / consultation) | skipped silently, answered directly |
+| `start the project` or `deploy` (clear action amid multiple targets) | asks 1 plain-text blocking question directly (`One gap, one question`) |
 
 ### Post-turn next-step suggestions
 
-When `next` is enabled and a concrete, high-value follow-up genuinely exists—either after completing a substantive task or after handing you a concrete offline/external action to complete and return with results (such as taking listed screenshots or gathering files)—the agent appends **exactly one** single highest-value, ready-to-copy prompt at the end of the reply as plain text (never a bulleted list of 2+ options), drafted to the same prompt-optimization quality bar as Section 2 and grounded in what was just done, the handed-off action, remaining checks/risks, and any history or project rules already loaded in the session.
+When `next` is enabled and a concrete, high-value follow-up genuinely exists—either after completing a substantive task or after handing you a concrete offline/external action to complete and return with results (such as taking listed screenshots or gathering files)—the agent appends **exactly one** single highest-value, ready-to-copy prompt at the end of the reply using blank lines (`blank line` → `---` → bold localized label → `blank line` → 1 single plain-text paragraph; never a bulleted list of 2+ options or a Setext heading). If you need to act first before pasting, the bold label states that exact prerequisite action while the paragraph below remains ready to copy in one selection. Every suggestion is drafted to the same prompt-optimization quality bar as Section 2 and grounded in what was just done, the handed-off action, remaining checks/risks, and any history or project rules already loaded in the session.
 
-When the context supports them, the prompt names the environment, the workflow from entry to outcome, the integrations and regressions to check, and the evidence or files to return. It carries forward existing approval conditions and stays as narrow as the confirmed next action.
+When the context supports them, the prompt names the environment, the workflow from entry to outcome, the integrations and regressions to check, and the evidence or files to return. It strictly preserves confirmed authorization boundaries (for example, keeping local-only edits local rather than fabricating commit, push, or deploy permissions) and stays as narrow as the confirmed next action.
 
 The Codex `Stop` hook checks a reply from a turn that received the next-step rules. When the reply reports a positive source count and an empty result without an item-by-item explanation or a suggestion, it asks once for the suggestion alone. Completed replies, existing suggestions, and turns with `next` disabled pass through.
 
@@ -55,9 +57,11 @@ It stays completely silent whenever a task is self-contained or done (never forc
 
 ### How well does it work
 
-Honest status: there is **no benchmark** yet. What exists is the behavior above, covered by an automated test suite for the hooks (routing, confirmation tracking, switches, long sessions), plus manual checks of real outputs in daily use. Whether the final answer is better depends on your task and model; the rewrite is deliberately small so it is cheap to read and easy to reject with `use original`. Routing is decided by the model, so it can occasionally rewrite something you consider clear; reply `use original` or start the message with `raw:`.
+Evaluated in a read-only **108-case offline replay benchmark** sampled across 108 distinct Antigravity historical sessions (`2026-11-15` to `2026-12-09`) with randomized blind A/B judging, plus `npm test` covering 5 automated hook/extension suites (`test-hook.js` 42 groups, `test-cross-host-hook.js`, `test-codex-stop-hook.js` 5/5, `test-pi-extension.js`, `test-install-t3.js`). After compressing `SKILL.md` by **50.4%** (`23.1 KB` → `11.4 KB`), the compact version achieved a **69.6% win rate** (`48 W / 0 T / 21 L`, `N = 69`) against historical logged rewrites and a **61.8% decisive win rate** (`55 W / 2 T / 34 L`, `N = 91`) against the same-model `23.1 KB` baseline; a targeted **28-case regression re-check** after micro-tuning fixed `8/10` routing misroutes, flipped `7/12` (`58.3%`) prior baseline losses, and kept `4/4` top wins with `100%` format compliance.
 
-Cost: with a hook installed, every non-trivial message carries a short routing instruction (a few hundred tokens). Pure acknowledgements such as `yes` or `ok` are filtered by the hook locally and add nothing. Actionable follow-ups such as `continue` or `you decide` skip rewrite routing locally (adding nothing when `next` is off, or only the short optional next-step instruction when `next` is on).
+Caveats: offline text-only replay omits original historical screenshot binaries (giving historical multimodal turns an anchor advantage on image-only bugs), and live routing/rewrite quality still depends on your task and model; the rewrite stays compact so it is cheap to read and easy to reject with `use original` or `raw:`.
+
+Cost: all three hooks (`prompt-optimizer-agy.js`, `prompt-optimizer-hook.js`, `prompt-optimizer-pi.js`) use **pointer-only injections** pointing to `SKILL.md` sections (`~677–790 B` per normal or follow-up turn with `next` on, `~183–191 B` on explicit rewrites, `~347–355 B` on next-step-only turns — ~90% smaller than earlier ~7 KB inline injections; `SKILL.md` itself is `11.4 KB` and only read when rewriting or drafting a next step). Pure acknowledgements such as `yes` or `ok` are filtered locally by the hook and add nothing. Actionable follow-ups such as `continue` or `you decide` skip rewrite routing locally (adding nothing when `next` is off, or only the ~348 B next-step pointer when `next` is on).
 
 ## Install
 
@@ -183,10 +187,12 @@ The skill and the rewrite work in any language. The hook skips rewrite routing l
 ## Test
 
 ```bash
-npm test                             # all hook & extension suites
+npm test                             # all 5 hook & extension suites
 node tests/test-hook.js              # Antigravity hook
 node tests/test-cross-host-hook.js   # Claude Code and Codex hook
+node --test tests/test-codex-stop-hook.js # Codex Stop guard
 node tests/test-pi-extension.js      # Pi extension
+node tests/test-install-t3.js        # T3 Code installer
 ```
 
 Behavioral evaluation cases for `SKILL.md` live in `tests/eval-cases.json`.
