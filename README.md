@@ -49,6 +49,8 @@ When `next` is enabled and a concrete, high-value follow-up genuinely exists—e
 
 When the context supports them, the prompt names the environment, the workflow from entry to outcome, the integrations and regressions to check, and the evidence or files to return. It strictly preserves confirmed authorization boundaries (for example, keeping local-only edits local rather than fabricating commit, push, or deploy permissions) and stays as narrow as the confirmed next action.
 
+Pi checks for explicit verification gaps before the turn settles. If the reply omits a next step, Pi can ask for one text-only suggestion without rerunning the task. A local pass does not verify an external integration; only suggest that remaining check if it advances the agreed goal.
+
 The Codex `Stop` hook checks a reply from a turn that received the next-step rules. When the reply reports a positive source count and an empty result without an item-by-item explanation or a suggestion, it asks once for the suggestion alone. Completed replies, existing suggestions, and turns with `next` disabled pass through.
 
 Across long tool runs and repeated context compactions, the hooks keep the reminder active without re-running prompt rewriting: Antigravity refreshes `[PROMPT-OPTIMIZER NEXT-STEP]` once after each `CHECKPOINT` compaction and every 16 steps (`PROMPT_OPTIMIZER_NEXT_REFRESH_STEPS`), Claude Code restores it on `SessionStart` (`matcher: "compact"`), and all host hooks clear stale pending-confirmation state at compaction boundaries while scanning up to 64 MB of transcript tail in bounded chunks.

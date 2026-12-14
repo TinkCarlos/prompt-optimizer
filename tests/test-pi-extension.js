@@ -90,6 +90,91 @@ function createHarness(initialBranch = []) {
 
 (async () => {
 try {
+  // Optional replay from real Pi transcripts; do not copy private replies into the repository.
+  const [formLog, researchLog, confirmationLog, partialVerificationLog, partialUserId, partialReplyId] = process.argv.slice(2);
+  if (formLog && researchLog && confirmationLog) {
+    const readLog = (file) => new Map(fs.readFileSync(file, 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line)).map(entry => [entry.id, entry]));
+    const { formMiss, researchMiss, formDone, formSuggested } = JSON.parse(process.env.PROMPT_OPTIMIZER_REPLAY_IDS || '{}');
+    for (const pair of [formMiss, researchMiss, formDone, formSuggested]) {
+      assert(pair?.length === 2, 'provide user/reply IDs in PROMPT_OPTIMIZER_REPLAY_IDS for each replay');
+    }
+    const form = readLog(formLog);
+    const research = readLog(researchLog);
+    const confirmation = readLog(confirmationLog);
+    const readBranch = (logs, tip) => {
+      const messages = [];
+      for (let id = tip; id;) {
+        const entry = logs.get(id);
+        assert(entry, `missing transcript parent ${id}`);
+        if (entry.message) messages.push(entry.message);
+        id = entry.parentId;
+      }
+      return messages.reverse();
+    };
+    const replay = (h, logs, userId, assistantId, contextMessages = readBranch(logs, assistantId)) => {
+      h.runTurn(logs.get(userId).message.content.filter(part => part.type === 'text').map(part => part.text).join('\n'));
+      const event = { outcome: 'completed', entries: [], context: { contextMessages, pendingMessages: [] } };
+      return () => h.emit('agent_before_settle', event);
+    };
+    const missed = [[form, ...formMiss], [research, ...researchMiss]];
+    if (partialVerificationLog) missed.push([readLog(partialVerificationLog), partialUserId, partialReplyId]);
+    for (const [logs, userId, assistantId] of missed) {
+      const h = createHarness();
+      const originalContext = readBranch(logs, assistantId);
+      const settle = replay(h, logs, userId, assistantId, originalContext);
+      const result = settle();
+      assert.equal(result?.continue, true, `missing repair for ${assistantId}`);
+      assert.equal(result.entries.length, 1);
+      assert.equal(result.entries[0].display, false);
+      assert.match(result.entries[0].content, /Reconcile the preceding reply with the latest user decisions and verified results in the conversation/);
+      assert.match(result.entries[0].content, /If no supported, unfinished action remains within scope, emit no footer/);
+      assert.equal(h.emit('tool_call')?.block, true, 'repair is text-only');
+      assert(originalContext.some(message => message.role === 'toolResult'), 'replay includes tool evidence before the reply');
+      const context = { messages: [...originalContext, result.entries[0]] };
+      assert.equal(h.emit('context', context), undefined, 'keep the active repair instruction');
+      assert.equal(settle(), undefined, 'must not request a second repair');
+      if (logs === form) h.emit('message_start', { message: logs.get(formSuggested[0]).message });
+      else h.emit('agent_settled');
+      assert.equal(h.emit('tool_call'), undefined, 'tool block must not escape the repair');
+      assert.deepEqual(h.emit('context', context), { messages: originalContext }, 'prune only stale repair instruction');
+    }
+    assert.equal(replay(createHarness(), form, ...formDone)(), undefined, 'completed');
+    assert.equal(replay(createHarness(), form, ...formSuggested)(), undefined, 'already has suggestion');
+    const reviseReply = (logs, id, revise) => {
+      const original = logs.get(id);
+      const message = { ...original.message, content: original.message.content.map(part =>
+        part.type === 'text' ? { ...part, text: revise(part.text) } : part) };
+      return new Map(logs).set(id, { ...original, message });
+    };
+    const withoutDivider = reviseReply(form, formSuggested[1], text => text.replace(/^---\n/m, ''));
+    assert.equal(replay(createHarness(), withoutDivider, ...formSuggested)(), undefined, 'suggestion without divider');
+
+    if (partialVerificationLog) {
+      const partial = missed.at(-1)[0];
+      const runVariant = revise => replay(createHarness(), reviseReply(partial, partialReplyId, revise), partialUserId, partialReplyId)();
+      assert.equal(runVariant(() => '本地通过，云端并发未验证。')?.continue, true, 'explicit verification gap without a qualifier');
+      assert.equal(runVariant(text => `${text}\n\n**下一步：**请在新额度获授权后验证云端并发。`), undefined, 'existing suggestion on one line');
+      for (const gate of ['请先确认是否授权进行云端验收。', '**请先确认是否授权进行云端验收。**']) {
+        assert.equal(runVariant(text => `${text}\n\n${gate}`), undefined, 'waiting for authorization without a question mark');
+      }
+    }
+    // A real optimized-prompt/confirmation pair can come from a different local Pi session.
+    const confirmed = [...confirmation.values()].find(entry => {
+      const content = entry.message?.content;
+      return entry.message?.role === 'assistant' && Array.isArray(content) &&
+        content.some(part => part.type === 'text' && ext.looksLikeOptimizedPrompt(part.text));
+    });
+    assert(confirmed, 'confirmation log must contain a real optimized prompt');
+    let request = confirmation.get(confirmed.parentId);
+    while (request && request.message?.role !== 'user') request = confirmation.get(request.parentId);
+    assert(request, 'confirmation must have a user request');
+    assert.equal(replay(createHarness(), confirmation, request.id, confirmed.id)(), undefined, 'awaiting confirmation');
+    const disabled = createHarness();
+    await disabled.commands.get('prompt-optimizer').handler('next off', disabled.ctx);
+    assert.equal(replay(disabled, form, ...formMiss)(), undefined, 'next off');
+    console.log('Real Pi transcript replay passed');
+  }
   // 1. Vague Turn 1 task injects [PROMPT-OPTIMIZER ROUTER] + [PROMPT-OPTIMIZER NEXT-STEP] with resolved skill path.
   {
     const h = createHarness();
@@ -542,6 +627,7 @@ try {
       skillAwareSec.includes('exactly one blocking gap') &&
       skillAwareSec.includes('blank line') &&
       skillAwareSec.includes('prerequisite user action') &&
+      skillAwareSec.includes('latest decisions and verified results') &&
       Buffer.byteLength(skillAwareSec) <= 900,
       'Pi extension injects compact pointer-only router and next-step referencing SKILL.md'
     );

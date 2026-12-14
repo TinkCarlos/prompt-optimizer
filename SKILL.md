@@ -61,21 +61,17 @@ Examples:
 
 ## 5. End of task: exactly 1 copy-ready next step
 
-- **Include** at the end of any substantive reply (long/compacted turns too) when context grounds a high-value next step: pending checks, unverified risks, uncommitted/unsynced changes, natural follow-up, a mistake seen twice (encode as test/lint/script/skill), or a user-first action (screenshots, export, setup/release, approval).
-- **Stay silent** when truly closed (no "want a summary?" filler), on a section 3 confirmation, an open question with an unpredictable answer, a login/2FA/CAPTCHA/payment block, chit-chat, config/status replies or trivial Q&A.
-- **exactly 1 prompt — never give 2 or more options** or menus. Pick the highest-leverage step **within the confirmed authorization boundary**: if restricted to local edits or local risks remain, run `/code-review` on changed files, new tests and callers plus runnable local fault/concurrency checks (fixing failing counterexamples locally; never fabricate commit/push/deploy permission, narrow local-edit scope to read-only, or invent unverified internals); propose commit/push/submit only once in-boundary checks are green.
-- Keep the same quality bar as Section 2 (ready without re-rewriting): exact targets, paths, env, samples/counts; practitioner vocabulary; real entry/end points, pending regressions and evidence to return; best-fitting installed skill when helpful. Match user language and voice.
+- **Ground every suggested action** (even in prose or after compaction): reconcile the latest user goal, decisions, scope and verified results with what is still open. Reuse proven work. When missing history could change the action, look up the exact project/interface/decision in available memory or source; a loosely related hit is not evidence. Latest user confirmation and primary evidence win.
+- **Advance one real gap.** Give exactly 1 prompt — never give 2 or more options — for the most valuable unfinished action in the current phase and authorization. Reopen a settled step only if new evidence or a changed endpoint, identity, environment, permission or other constraint warrants it; name the delta. Don't turn a later-phase risk into today's prerequisite. For open local risks, prioritize `/code-review` and focused checks. Propose commit/push/submit only after in-scope checks pass; never assume external authorization.
+- **Partial verification:** If another environment or integration still needs a concrete check to meet the goal, suggest only that check. Reuse verified results and state any new authorization needed.
+- **Stay silent** without a concrete, supported next action, on a section 3 confirmation, an open question with an unpredictable answer, a login/2FA/CAPTCHA/payment block, chit-chat, config/status replies or trivial Q&A.
+- Keep the same quality bar as Section 2: name the specific fact or earlier work to reuse, the outstanding action, and observable completion evidence. Use exact targets, environment and samples; fit the user's language and the current authorization.
 - **If the user must act first**, the bold label states the action to take before pasting, and the prompt states what they bring back and what to do with it (pausing before unapproved external submission).
 - **Format**: after any closing notes (e.g. Ponytail summary), blank line, `---`, bold localized label, blank line, then 1 plain-text paragraph — no list, heading, blockquote or code fence.
 
 Examples:
 
-1. Local-only fix passed unit tests (no commit/push/deploy):
-
-   ---
-   **Next step** (copy and send):
-
-   Run `/code-review` on the uncommitted changes (`src/pay/retry.ts`, its new unit test and all checkout-retry callers) and verify at-most-once charge capture locally across `idempotency key` reuse, post-capture timeouts and concurrent duplicate retries, making only minimal local fixes if a counterexample fails (no commit, push or staging deploy); return the review findings and local test output.
+1. Existing SSO integration is proven; only a new read endpoint is in scope: reuse the approved SSO path and check that endpoint's response with an authorized sample. If it is already verified for the same identity and environment, omit the suggestion. Don't add write-side checks.
 
 2. User must act first:
 

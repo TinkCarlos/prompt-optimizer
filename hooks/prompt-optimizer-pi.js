@@ -368,7 +368,7 @@ function gateInstruction(isExplicit, skillPath, optimizeOnly = false, isFollowUp
 
 function nextStepInstruction(skillPath) {
   const targetSkill = skillPath || resolveSkillPath();
-  return `[PROMPT-OPTIMIZER NEXT-STEP]\nBefore ending your final reply, apply section 5 of ${targetSkill}: if a high-value next step remains, append after any closing notes: blank line, \`---\`, a bold label (put any prerequisite user action in it), blank line, then exactly 1 plain-text next prompt; otherwise stay silent.`;
+  return `[PROMPT-OPTIMIZER NEXT-STEP]\nBefore ending your final reply, apply section 5 of ${targetSkill}: if a high-value next step remains, append after any closing notes: blank line, \`---\`, a bold label (put any prerequisite user action in it), blank line, then exactly 1 plain-text next prompt; otherwise stay silent. Use the latest decisions and verified results to name the specific gap, not repeat settled work.`;
 }
 
 function composeInstruction(primary, includeNext, routerLast = false, skillPath) {
@@ -466,6 +466,14 @@ function promptOptimizerExtension(pi) {
   let pendingExplicitPrompts = [];
   let explicitConfirmChain = false;
   let pendingRawInput = null;
+  let nextCheckSkillPath = null;
+  let supplementingNextStep = false;
+  const supplementType = 'prompt-optimizer-next-step';
+
+  function injectTurnSection(event, text, skillPath) {
+    if (text.includes('[PROMPT-OPTIMIZER NEXT-STEP]')) nextCheckSkillPath = skillPath;
+    return injectSection(event, text);
+  }
 
   function consumePendingExplicit(rawText, expanded) {
     const idx = pendingExplicitPrompts.findIndex((p) => p === rawText || p === expanded);
@@ -594,7 +602,61 @@ function promptOptimizerExtension(pi) {
     return { action: 'continue' };
   });
 
+  pi.on('agent_before_settle', (event, ctx) => {
+    if (!nextCheckSkillPath || event.outcome !== 'completed' || event.continue || event.context.pendingMessages.length ||
+        !resolveEffectiveModes(getEntries(ctx)).nextEnabled) return;
+    const last = event.context.contextMessages.at(-1);
+    const reply = extractAssistantText(last);
+    if (last?.stopReason !== 'stop' || !reply || looksLikeOptimizedPrompt(reply) || /[?？]$/.test(reply)) return;
+    const standardFooter = /^---\s*\n\s*\*\*[^\n]+\*\*[^\n]*\n\s*\n\S/m;
+    const labeledFooter = /^(?:#{1,6} +)?(?:\*\*(?:(?:下一步(?:建议|提示词)?|next step)(?=[\s：:（(—-]|\*\*)|[^\n]*(?:复制发送|直接发|然后发我|copy and send))[^\n]*\*\*[^\n]*|(?:下一步|next step|复制发送|copy and send)[ \t]*[：:])\n(?:[ \t]*\n)*\S/im;
+    const inlineFooter = /^\*\*(?:下一步(?:建议|提示词)?|next step)(?:[：:]\*\*|\*\*[：:])[ \t]*\S/im;
+    if (standardFooter.test(reply) || labeledFooter.test(reply) || inlineFooter.test(reply)) return;
+
+    // shortcut: screen explicit verification gaps and evidence leads; let the footer pass decide if a next step is warranted.
+    const pendingCheck = /(?:未做|还没做|尚未完成)[^。；\n]{0,30}(?:验收|回归测试|审查)|(?:审查|验收)[^。；\n]{0,15}(?:超时|未出结论|未通过)|(?:不能|无法)区分[^。\n]+。[^\n]{0,35}(?:建议|需要)[^。\n]{0,40}(?:核对|确认)|\b(?:not yet|still need(?:s)? to) (?:verify|validate|run (?:the )?(?:tests|review))\b/i;
+    const unverifiedClaim = /(?:还没|未)(?:证明|证实|验证)/;
+    const prose = stripCodeFences(reply);
+    if (/请(?:你)?(?:先)?确认是否(?:授权|同意|允许)[^。！？\n]*[。.!！]?(?:\*\*)?$/.test(prose)) return;
+    if (!pendingCheck.test(prose) && !unverifiedClaim.test(prose)) return;
+
+    supplementingNextStep = true;
+    const skillPath = nextCheckSkillPath;
+    nextCheckSkillPath = null;
+    return {
+      entries: [...event.entries, {
+        type: 'custom_message', customType: supplementType, display: false,
+        content: `The preceding reply is already delivered. ${nextStepInstruction(skillPath)}\n` +
+          'Output only the one copy-ready next-step footer, starting with ---. Do not repeat the reply or do any further work. ' +
+          'Reconcile the preceding reply with the latest user decisions and verified results in the conversation. ' +
+          'Use only available evidence; do not repeat settled work, invent facts, or grant permissions. ' +
+          'If no supported, unfinished action remains within scope, emit no footer.',
+      }],
+      continue: true,
+    };
+  });
+
+  pi.on('context', (event) => {
+    const active = supplementingNextStep && event.messages.findLast(message => message.customType === supplementType);
+    const messages = event.messages.filter(message => message.customType !== supplementType || message === active);
+    if (messages.length !== event.messages.length) return { messages };
+  });
+
+  pi.on('tool_call', () => {
+    if (supplementingNextStep) return { block: true, reason: 'Only write the next-step footer; do not run tools.' };
+  });
+
+  pi.on('message_start', (event) => {
+    if (event.message.role === 'user') supplementingNextStep = false;
+  });
+  pi.on('agent_settled', () => {
+    supplementingNextStep = false;
+    nextCheckSkillPath = null;
+  });
+
   pi.on('before_agent_start', (event, ctx) => {
+    nextCheckSkillPath = null;
+    supplementingNextStep = false;
     if (event && event.messageType && event.messageType !== 'user') {
       clearSection(event);
       return;
@@ -681,7 +743,7 @@ function promptOptimizerExtension(pi) {
         return;
       }
       explicitConfirmChain = explicitConfirmChain && !rewriteEnabled;
-      return injectSection(event, composeInstruction(pendingReplyInstruction(skillPath), nextEnabled, false, skillPath));
+      return injectTurnSection(event, composeInstruction(pendingReplyInstruction(skillPath), nextEnabled, false, skillPath), skillPath);
     }
 
     explicitConfirmChain = false;
@@ -701,11 +763,11 @@ function promptOptimizerExtension(pi) {
         clearSection(event);
         return;
       }
-      return injectSection(event, nextStepInstruction(skillPath));
+      return injectTurnSection(event, nextStepInstruction(skillPath), skillPath);
     }
 
     const isFollowUp = Boolean(lastAssistant);
-    return injectSection(event, composeInstruction(gateInstruction(false, skillPath, false, isFollowUp), nextEnabled, true, skillPath));
+    return injectTurnSection(event, composeInstruction(gateInstruction(false, skillPath, false, isFollowUp), nextEnabled, true, skillPath), skillPath);
   });
 }
 
