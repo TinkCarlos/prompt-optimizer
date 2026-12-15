@@ -371,9 +371,10 @@ try {
   const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
   assert(
     Buffer.byteLength(skillText) <= 11526 &&
+    !skillText.includes('single best-fitting skill') &&
     [
       '`/name`', '`$name`', '`/skill:<name>`', 'One gap, one question', '"start the project"', '"deploy"',
-      'never downgrading settled specs', 'prefer naming the single best-fitting skill', 'practitioner vocabulary',
+      'never downgrading settled specs', 'Choose zero, one or multiple available skills', 'practitioner vocabulary',
       'canonical English term', 'exactly 1', 'never give 2 or more options', 'same quality bar as Section 2',
     ].every((s) => skillText.includes(s)),
     'SKILL.md holds all pointer-referenced routing, ONE_GAP, terminology and next-step rules within size budget'

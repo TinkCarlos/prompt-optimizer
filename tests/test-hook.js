@@ -2200,8 +2200,9 @@ try {
       skillAwareRouter.includes('SKILL.md') &&
       Buffer.byteLength(skillAwareRouter) <= 900 &&
       Buffer.byteLength(skillText) <= 11526 &&
+      !skillText.includes('single best-fitting skill') &&
       [
-        'prefer naming the single best-fitting skill', "task's current stage", 'adjacent-stage skills also exist',
+        'Choose zero, one or multiple available skills', "task's current stage", 'attach each complementary skill to its own action',
         'without sacrificing stated product positioning', 'so their conditions do not bleed together', 'practitioner vocabulary',
         'canonical English term', 'expand cleanly as needed', 'Never invent uninstalled skill names', 'override a user-specified skill',
         'exactly 1', 'never give 2 or more options', 'same quality bar as Section 2', 'One gap, one question',

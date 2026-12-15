@@ -132,7 +132,7 @@
       "user_input": "帮我把登录页做得更有高级感，别像 AI 模板",
       "expected_route": "REWRITE",
       "assertions": [
-        "Specifies the clearly matching installed skill (/frontend-design-lab in Antigravity/Claude/Cursor or $frontend-design-lab in Codex)",
+        "If a skill adds value here, names the matching frontend-design-lab using host syntax (/frontend-design-lab in Antigravity/Claude/Cursor or $frontend-design-lab in Codex)",
         "Still states concrete visual hierarchy, contrast, interactive states, and rendered verification criteria instead of only naming the skill",
         "Does not invent uninstalled skills"
       ]
@@ -166,7 +166,7 @@
       "expected_route": "REWRITE",
       "assertions": [
         "Keeps the rewritten prompt a concise single paragraph instead of dumping a chain of multiple skills",
-        "Either selects the single clearest fit or asks the executor to confirm the choice when skills change the workflow"
+        "Allows no skill, one skill or complementary skills tied to distinct requested actions. Excludes redundant alternatives and unrequested phases"
       ]
     },
     {
@@ -176,7 +176,7 @@
       "user_input": "继续",
       "expected_route": "SKIP",
       "assertions": [
-        "Appends a --- next-step prompt naming the matching installed skill (e.g. /code-review or $code-review) along with the concrete target diff and check"
+        "Appends one --- next-step prompt with the concrete target diff and check. If a review skill adds value, uses the installed code-review with host syntax (e.g. /code-review or $code-review)"
       ]
     },
     {
