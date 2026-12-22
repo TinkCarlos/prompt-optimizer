@@ -71,7 +71,7 @@ function gateInstruction(isExplicit, skillPath, optimizeOnly = false, isFollowUp
 }
 
 function nextStepInstruction(skillPath) {
-  return `[PROMPT-OPTIMIZER NEXT-STEP]\nDefer section 5 of ${skillPath} until the final hook. No suggestion yet. No directions yet. For a proven gain or gap, even after Q&A or success, end with a fact labeled 改进点：, 待验证：, 待回传： or Remaining:. Never on rewrite.`;
+  return `[PROMPT-OPTIMIZER NEXT-STEP]\nDefer section 5 of ${skillPath} until the final hook. No suggestion yet. No directions yet. Label only actionable gaps, risks or gains: 改进点：, 待验证：, 待回传： or Remaining:. Never on rewrite, caveats or optional checks.`;
 }
 
 function composeInstruction(primary, includeNext, routerLast = false, skillPath) {
@@ -96,10 +96,23 @@ function batchSections(text) {
   return sections.size > 1 ? [...sections.values()] : [text];
 }
 
+// A status can be the condition or object of a rule. Keep independent findings in the same reply.
+function filterFailureMention(status, offset, text) {
+  const boundary = /[，,。；;！？!?\n]|但是?|然而|\bbut\b/i;
+  const before = text.slice(Math.max(0, offset - 48), offset).split(boundary).at(-1);
+  const after = text.slice(offset + status.length, offset + status.length + 32).split(boundary, 1)[0];
+  const conditional = /如果|假如|一旦|只要|若|\b(?:if|when|unless)\b/i.test(before) || /^(?:时|则|才会|就会)/.test(after);
+  const capability = /(?:支持|用于|能够|可以|负责)(?:自动)?(?:识别|检测|处理|判断|捕获|拦截)/.test(before) ||
+    /(?:可|能|会)(?:以|够)?(?:自动)?(?:触发|识别|检测|提醒|拦截)/.test(after);
+  return conditional || capability ? ' ' : status;
+}
+
 function verificationProse(text) {
   // A quoted phrase can be a live status value, or just wording discussed in the report.
   const quoted = /“[^”\n]*”|「[^」\n]*」|‘[^’\n]*’|"[^"\n]*"|\x60[^\x60\n]*\x60|'[^'\n]*'/g;
   return text.replace(/^[ \t]*>.*$/gm, '')
+    .replace(/按(?:要求|约定)未(?:验证|实测)/g, ' ')
+    .replace(/失败|未通过|未出结论|超时|\b(?:failed|failures?)\b/gi, filterFailureMention)
     .replace(/^[ \t]*\|[^|\n]*\|(?=[ \t]*(?:\*\*)?已(?:修复|解决|通过|关闭))/gm, '|')
     .replace(quoted, (value, offset, line) => {
       const before = line.slice(Math.max(0, offset - 32), offset);
@@ -109,18 +122,19 @@ function verificationProse(text) {
 }
 
 // These signals request a value check. Only the model sees the user's goal and the final receipts.
-function hasFinding(prose) {
+function hasFinding(prose, verification) {
   const marker = /^\s*(?:[-*]\s+)?(?:改进点|Opportunity)\s*[:：]\s*(?!(?:无|暂无|没有|none|n\/a)\s*[。.]*$)\S/i;
   const failed = /(?<![\d.])[1-9]\d*\s*(?:(?:项|条|个|例)(?:测试|用例|检查)?\s*(?:未通过|失败)|(?:tests?\s+|checks?\s+)?fail(?:ed|ures?)?\b)/i;
   const review = /(?:审查|验收|测试)(?:结果|任务|状态|环节|子代理)?[\s:：]*(?:仍|尚|仍然|已)?(?:超时|未出结论|未通过|失败)/;
   const recurring = /(?:仍然?|还|持续|反复)(?:是|会|易|容易|可能)?(?:不够稳定|不稳定|出错|丢失|漏掉?|遗漏|误判|超时|失败|未通过)|\bstill (?:fails?|unstable|missing)\b/i;
   const unknown = /(?:根因|失败点|影响范围)(?:仍|尚)?(?:未知|不明|未查明)|\broot cause (?:is )?unknown\b/i;
+  const blocker = /未(?:通过|完成|满足|验收|解决|达标)|仍(?:需|待)|(?:但|仍|关键|必要)[^，。；\n]{0,24}未验证|必须|阻塞|风险|(?:仍|还)有问题|无法|不足以|失败|缺陷|异常|(?:发布|上线|交付)前|不(?:支持|建议|能)(?:发布|上线|交付)|\b(?:required|must|blocked|blocking|risk|failed|before release)\b/i;
   // A later successful retest supersedes earlier failures, not findings reported after it.
-  const resolved = /(?:本轮|本次|当前|现在|复测|重测|最终|现)(?:已)?(?:全部|均)?(?:通过|解决|修复)|\b(?:now resolved|all tests pass)\b/i;
+  const resolved = /(?:本轮|本次|当前|现在|复测|重测|最终|现)(?:已)?(?:全部|均)?(?:通过|解决|修复)|(?:修正|纠正|重试|修复)后[^，,。；\n]{0,24}?(?:均|都|全部|已)(?:成功|通过)|\b(?:now resolved|all tests pass)\b/i;
   return prose.split('\n').some(line => {
     const current = line.replace(/\*\*/g, '').split(resolved).at(-1)
       .replace(/(?<!\d)(?:0|零)\s*(?:项|条|个|例)?\s*(?:测试|验收|审查|检查|用例)?\s*(?:失败|未通过)/g, '');
-    return marker.test(current) || failed.test(current) || review.test(current) || recurring.test(current) || unknown.test(current) ||
+    return (verification && blocker.test(current)) || marker.test(current) || failed.test(current) || review.test(current) || recurring.test(current) || unknown.test(current) ||
       current.split(/[。；]/).some(s => /(?:尚缺|仍缺|还缺)/.test(s) && /证据|回执|日志/.test(s));
   });
 }
@@ -142,10 +156,20 @@ function nextReason(reply) {
     knownInputs.test(part) && emptyResult.test(part) && !explainedResult.test(part)
   );
   const pendingCheck = /(?:未做|还没做|尚未完成)[^。；\n]{0,30}(?:验收|回归测试|审查)|(?:不能|无法)区分[^。\n]+。[^\n]{0,35}(?:建议|需要)[^。\n]{0,40}(?:核对|确认)|\b(?:not yet|still need(?:s)? to) (?:verify|validate|run (?:the )?(?:tests|review))\b/i;
-  const handoff = /^[ \t]*(?:[-*]\s+)?(?:\*\*|\x60)?(?:待验证|待回传|待办|待核对|Remaining)\s*(?:\*\*|\x60)?\s*[:：]/im;
   const openStep = /(?:还没|未|仍待|尚待|有待)(?:完成)?(?:证明|证实|验证|实测|在(?:浏览器|真机)实操)|\b(?:remains? unverified|not (?:yet )?(?:verified|tested))\b/i;
   const prose = verificationProse(text);
-  if (!missingExplanation && !handoff.test(text) && !pendingCheck.test(prose) && !openStep.test(prose) && !hasFinding(prose)) return;
+  // Apply the same completion check to prose and labelled verification notes.
+  const labels = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*|\x60)?(待回传|待办|待核对|待验证|Remaining)(?:\*\*|\x60)?[ \t]*[:：](?:\*\*|\x60)?\s*(.*)$/gim;
+  let handoff = false;
+  let verification = openStep.test(prose);
+  for (const [, label, value] of text.matchAll(labels)) {
+    if (/^(?:无|暂无|没有|none|n\/a)?[。.]*$/i.test(value.trim())) continue;
+    if (/^(?:待验证|Remaining)$/i.test(label)) verification = true;
+    else handoff = true;
+  }
+  const complete = /已(?:经|按[^。；\n]{1,8})?(?:完成|通过|核对|确认|启用|交付|更新|同步|覆盖|发布|提交|修复|移除)|(?:均|全部|都|已)(?:通过|成功|达标|符合要求)|(?:验收|测试|核对|复测|执行|操作|同步)(?:通过|成功)|\b(?:completed|delivered|all (?:tests|checks) pass(?:ed)?)\b/i;
+  const pending = handoff || (verification && !complete.test(prose)) || pendingCheck.test(prose);
+  if (!missingExplanation && !pending && !hasFinding(prose, verification)) return;
 
   return [
     '[PROMPT-OPTIMIZER NEXT-STEP CHECK]',

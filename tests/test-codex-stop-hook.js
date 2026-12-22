@@ -64,6 +64,54 @@ test('allows completion when the reply is complete or has already explained the 
   assert.equal(finish('footer', emptyResult + '\n\n---\n**下一步可用指令**\n请逐条核对这 4 个提示词。'), null);
 });
 
+test('completed work does not spend a continuation on optional verification notes', () => {
+  const caveat = '已修复任务完成后重复消耗额度的问题，本机已生效。\n\n仅更新本机，未推送 GitHub。实际额度节省比例尚未实测。';
+  for (const [i, reply] of [
+    caveat,
+    caveat.replace('实际额度', '\n待验证：实际额度'),
+    '四份稿件均通过原要求验收。\n\n待验证：视频未完整播放，不影响本次指定验收项。',
+    '已核对定时任务处于启用状态。\n\n**待验证：** 记录未提供实际执行结果。',
+    '隔离验收五项全过，实际投递按要求未验证。',
+    'All checks passed.\nRemaining: Optional follow-up.',
+    '待验证：无。',
+    '首次写入失败，修正后读回和同步均成功。\n待验证：其他环境。',
+  ].entries()) {
+    const id = 'scope-' + i;
+    submit(id);
+    assert.equal(finish(id, reply), null, reply);
+  }
+
+  for (const [i, reply] of [
+    caveat + '\n仍有 1 项测试失败。',
+    caveat + '\n上线前必须核查权限。',
+    '类型检查已通过，但发布条件未满足。\n待验证：并发写入能否稳定完成。',
+    '验收已通过。\n待验证：上线前必须核查权限。',
+    '已完成。\n待回传：包含 Hook 回执的完整运行记录',
+    '已完成。\n待验证：可选检查。\n仍有 1 项测试失败。',
+    '修复后仍有 1 项测试未通过。',
+    'All checks passed.\nRemaining: Required approval before release.',
+  ].entries()) {
+    const id = 'unresolved-' + i;
+    submit(id);
+    assert.equal(finish(id, reply)?.decision, 'block', reply);
+    assert.equal(finish(id, reply, { stop_hook_active: true }), null);
+  }
+});
+
+test('a rule about failures is not a report of a current failure', () => {
+  const rule = '真正的验收失败和必要核查仍可触发。';
+  for (const [i, reply] of [rule, '如果验收失败，会触发复核。', '规则支持识别测试未通过。'].entries()) {
+    const id = 'rule-' + i;
+    submit(id);
+    assert.equal(finish(id, reply), null);
+  }
+  for (const [i, reply] of ['本次验收失败。', rule + '但当前验收未通过。', rule + '仍有 1 项测试失败。'].entries()) {
+    const id = 'report-' + i;
+    submit(id);
+    assert.equal(finish(id, reply)?.decision, 'block');
+  }
+});
+
 test('considers evidence after Q&A and counts failed checks without repeating the footer', () => {
   const gap = '专项验收共 19 项，18 项通过，1 项未通过。缺少前文时，模型仍可能把附加检查误当成全部任务。';
   const finding = '已具备将用户的大白话转换为专业术语和行业行话的能力，但实际执行中还不够稳定。';
