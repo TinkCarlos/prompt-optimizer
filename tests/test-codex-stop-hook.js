@@ -39,6 +39,7 @@ test('asks for a missing footer once when known inputs can explain an empty resu
   assert.match(repair.reason, /item by item/);
   assert.match(repair.reason, /capture and recommendation status/);
   assert.match(repair.reason, /Output only/);
+  assert.match(repair.reason, /Preserve the preceding full answer/);
   assert.equal(finish('missing'), null);
   submit('missing');
   assert.equal(finish('missing'), null, 'replayed submission cannot request a second continuation');
@@ -61,6 +62,31 @@ test('allows completion when the reply is complete or has already explained the 
   assert.equal(finish('clarification', emptyResult + ' 你想先核对哪个平台？'), null);
   submit('footer');
   assert.equal(finish('footer', emptyResult + '\n\n---\n**下一步可用指令**\n请逐条核对这 4 个提示词。'), null);
+});
+
+test('considers evidence after Q&A and counts failed checks without repeating the footer', () => {
+  const gap = '专项验收共 19 项，18 项通过，1 项未通过。缺少前文时，模型仍可能把附加检查误当成全部任务。';
+  const finding = '已具备将用户的大白话转换为专业术语和行业行话的能力，但实际执行中还不够稳定。';
+  const ongoing = '当时还不稳定。\n从当时的规则看，**这几种情况仍然容易漏**：';
+  for (const [i, reply] of [gap, finding, ongoing, '改进点：现有规则缺少明确的术语取舍标准。'].entries()) {
+    const id = 'finding-' + i;
+    const start = submit(id).hookSpecificOutput.additionalContext;
+    assert.match(start, /改进点/);
+    const check = finish(id, reply);
+    assert.equal(check?.decision, 'block');
+    assert.match(check.reason, /Q&A/);
+    assert.match(check.reason, /benefit.*cost/i);
+    assert.equal(finish(id, reply, { stop_hook_active: true }), null);
+    assert.equal(finish(id, reply + '\n\n---\n**下一步**\n\n请复核截图。'), null);
+  }
+  for (const [i, reply] of ['本次仅检查规则和已有记录，未修改 Skill，未进行跨行业专项量化测试。',
+    '> ' + gap, '此前' + finding + '本轮已通过。', '验收 0 项未通过。', '验收 0 个用例未通过。',
+    '0 项测试未通过', '0 个测试失败', '验收期间额外设置了请求超时。',
+    '改进点：无。', '- **改进点：** 无'].entries()) {
+    const id = 'closed-' + i;
+    submit(id);
+    assert.equal(finish(id, reply), null);
+  }
 });
 
 test('requires next-step rules in the same turn and honors bypass and next off', () => {
@@ -115,7 +141,7 @@ test('tracks confirmed optimizer prompts across Stop and preserves state across 
   assert.equal(submit('stop-off-keep', { turn_id: 't1c', prompt: 'A1: ok' }), null);
   assert.match(submit('stop-off-keep', { turn_id: 't2', prompt: 'approve' }).hookSpecificOutput.additionalContext, /\[PROMPT-OPTIMIZER PENDING-REPLY\]/);
   assert.equal(finish('stop-off-keep', 'Deck finished.', { turn_id: 't2' }), null);
-  assert.equal(submit('stop-off-keep', { turn_id: 't3', prompt: 'make another deck' }), null);
+  assert.equal(submit('stop-off-keep', { turn_id: 'turn-3', prompt: 'make another deck' }), null);
 
   submit('stop-off-clear', { turn_id: 't0', prompt: '/prompt-optimizer off' });
   submit('stop-off-clear', { turn_id: 't1', prompt: '/prompt-optimizer make a deck' });
@@ -127,4 +153,96 @@ test('tracks confirmed optimizer prompts across Stop and preserves state across 
   assert.equal(repair?.decision, 'block');
   assert.match(repair.reason, /user's language/);
   assert.doesNotMatch(repair.reason, /’/);
+});
+
+test('defers the footer to the last Stop, including after other hooks', () => {
+  const gap = '本地通过，云端并发未验证。';
+  submit('resolved-by-peer');
+  assert.equal(finish('resolved-by-peer', gap)?.decision, 'block');
+  assert.equal(finish('resolved-by-peer', '复测通过。', { stop_hook_active: true }), null);
+  for (const host of ['codex', 'claude', 'grok']) {
+    const id = 'settled-' + host;
+    const turn_id = host === 'codex' ? 't1' : undefined;
+    const start = run(id, 'UserPromptSubmit', { turn_id, prompt: '/plan 输入框打字时停一下再搜，别每个字都发请求' }, host);
+    assert.match(start.hookSpecificOutput.additionalContext, /No suggestion yet.*No directions yet/);
+    assert.equal(finish(id, gap, { turn_id, background_tasks: [id] }, host), null);
+    const done = finish(id, gap, { turn_id, stop_hook_active: true }, host);
+    assert.equal(done?.decision, 'block');
+    assert.match(done.reason, /all work and hooks have settled/);
+    assert.match(done.reason, /prerequisite user action/);
+    assert.match(done.reason, /one outcome[\s\S]*coupled conditions or entry points/);
+    assert.match(done.reason, /Never assume approval/);
+    assert.equal(finish(id, gap, { turn_id, stop_hook_active: true }, host), null);
+  }
+  for (const reply of ['**下一步：**请在新额度获授权后验证云端并发。', '请先确认是否授权进行云端验收。']) {
+    submit(reply);
+    assert.equal(finish(reply, gap + '\n\n' + reply), null);
+  }
+});
+
+test('only new tool results can reopen a competing stop and stale replies cannot claim another user turn', () => {
+  const log = path.join(state, 'transcript.jsonl');
+  const fields = { transcript_path: log };
+  const gap = '本地通过，云端并发未验证。';
+  const prompt = 'Check the report results.';
+  fs.writeFileSync(log, JSON.stringify({ type: 'user', message: { role: 'user', content: prompt } }) + '\n');
+  submit('peer', fields);
+  assert.equal(finish('peer', gap, fields).decision, 'block');
+  assert.equal(finish('peer', gap, fields), null);
+  fs.appendFileSync(log, JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 't1' } }) + '\n');
+  assert.equal(finish('peer', gap, { ...fields, stop_hook_active: true }).decision, 'block');
+  assert.equal(finish('peer', gap, fields), null);
+  assert.equal(finish('peer', gap, { ...fields, stop_hook_active: true }), null);
+  assert.equal(finish('peer', emptyResult, { ...fields, stop_hook_active: true }).decision, 'block');
+  assert.equal(finish('peer', emptyResult, { ...fields, stop_hook_active: true }), null);
+  run('stale', 'UserPromptSubmit', { ...fields, turn_id: undefined, prompt: '继续' }, 'claude');
+  assert.equal(finish('stale', gap, { ...fields, turn_id: undefined }, 'claude'), null);
+  fs.appendFileSync(log, JSON.stringify({ type: 'user', message: { role: 'user', content: '继续' } }) + '\n');
+  assert.equal(finish('stale', gap, { ...fields, turn_id: undefined }, 'claude'), null);
+  fs.appendFileSync(log, JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: gap } }) + '\n');
+  assert.equal(finish('stale', gap, { ...fields, turn_id: undefined }, 'claude').decision, 'block');
+});
+
+test('an incomplete verification calls for a specific handoff, once, after Stop', () => {
+  const pending = '历史回放通过，在线模型因地区限制未完成验证。';
+  submit('incomplete');
+  const result = finish('incomplete', pending);
+  assert.equal(result?.decision, 'block');
+  assert.match(result.reason, /exact input/);
+  assert.match(result.reason, /evidence to return/);
+  assert.equal(finish('incomplete', pending, { stop_hook_active: true }), null);
+  submit('already-delivered');
+  assert.equal(finish('already-delivered', pending + '\n\n---\n**下一步**\n\n请复核截图。'), null);
+});
+
+test('quoted and historical verification failures do not reopen completed work', () => {
+  const row = '| “未完成验证”和带反引号的“待回传”漏判 | 已修复，并要求建议明确具体操作和验收证据 |';
+  const pending = '历史回放通过，在线模型因地区限制未完成验证。';
+  for (const [index, closed] of [
+    row,
+    row.replace('“未完成验证”', '`未完成验证`'),
+    row.replace(/[“”]/g, ''),
+    '前次报告引用了「未完成验证」，本轮验收通过。',
+    '此前云端未完成验证，现在已通过。',
+    '旧报告显示“未完成验证”，本轮已通过。',
+    '> ' + pending + '\n\n本轮已通过。',
+  ].entries()) {
+    const session = 'history-' + index;
+    submit(session);
+    assert.equal(finish(session, closed), null, closed);
+  }
+  for (const [index, current] of [
+    row + '\n\n' + pending,
+    '此前云端未完成验证，本地已通过，但云端仍待验证。',
+    '当前云端状态为“未完成验证”。',
+    '上次的问题已修复但线上还没验证。',
+    '旧版接口未完成验证。',
+    '| 未完成验证和待回传漏判 | 已修复，但云端并发未验证。 |',
+    '- `待回传：` 包含 Hook 回执的完整运行记录',
+  ].entries()) {
+    const session = 'current-' + index;
+    submit(session);
+    assert.equal(finish(session, current)?.decision, 'block', current);
+    assert.equal(finish(session, current, { stop_hook_active: true }), null);
+  }
 });

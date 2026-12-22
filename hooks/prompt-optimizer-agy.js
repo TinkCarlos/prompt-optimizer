@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 'use strict';
-// Antigravity PreInvocation hook for prompt-optimizer.
+// Antigravity PreInvocation and Stop hooks for prompt-optimizer.
 
 const crypto = require('crypto');
 const fs = require('fs');
+const {
+  OMIT_NEXT_RE, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
+  nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
+} = require('./prompt-optimizer-policy.cjs');
 const os = require('os');
 const path = require('path');
 const { performance } = require('perf_hooks');
@@ -13,19 +17,9 @@ const STATE_DIR = path.join(STATE_ROOT, 'prompt-optimizer');
 const SKILL_PATH = process.env.PROMPT_OPTIMIZER_SKILL_PATH || path.join(os.homedir(), '.gemini', 'config', 'skills', 'prompt-optimizer', 'SKILL.md');
 
 const BYPASS_PREFIX_RE = /^(?:(?:raw|原文|直接)\s*[:：]|(?:不优化|跳过优化)(?:\s*[:：]|\s|$))/i;
-const PURE_ACK_RE = /^(?:同意|确认|好的?|好了|可以|可以了|行|行了|嗯|是的?|对|收到|明白|知道了|了解|懂了|没事了|不用改了|弄好了|搞定了|完成了|做完了|登好了|登录好了|绑好了|谢谢|感谢|没问题|按这个来?|就这样|发吧|执行|按原话|跳过优化|跳过|不用了|取消|算了|停止|ok|okay|yes|no|y|n|lgtm|looks\s+good|选\s*\d+|第\s*\d+\s*[个项条]?|sí|si|vale|gracias|oui|merci|ja|danke|はい|了解です?|ありがとう|네|좋아요|감사합니다|да|спасибо|[a-d1-4])$/i;
-const ACTION_ACK_RE = /^(?:继续|go|continue|proceed)$/i;
-const ACK_LEAD_RE = /^(?:同意|确认|好的|好了|弄好了|搞定了|继续|可以|没问题|按这个来?|就这样|发吧|执行|按原话|跳过优化)(?:[，,。.！!\s]+|$)/i;
-const SHORT_DELEGATION_TAIL_RE = /^(?:(?:那就|那|请)?(?:你来帮我|你来|你帮我|帮我|直接|先)?(?:继续|弄|绑|搞|跑|试|查|看|修|改|发|推|提|建|装|配|同步|部署|上线|验证|测试|处理)(?:一下|吧|呗)?)$/;
-const SHORT_FOLLOWUP_RE = /^(?:(?:下面|接下来|下一步|然后|后面)(?:该|要)?(?:做什么|怎么做|干什么|呢)|下一步(?:呢)?|继续吧|然后呢)[？?！!。.]*$/i;
-// Delegation and bare context verbs ("你自己决定", "按你推荐的做", "修复") only make sense against the previous turn.
-const CONTEXT_ONLY_RE = /^(?:you decide|up to you|your call|do what you (?:recommend|suggest)|go ahead|do it|(?:fix|deploy|ship|publish|commit|push)(?: it)?|你(?:自己|来)?(?:决定|定吧?|看着办|安排吧?)|听你的|按照?你(?:的)?(?:推荐|建议|说|方案|计划)的?(?:做|来|办|改)?(?:吧)?|(?:那就)?(?:修复|修吧|改吧|部署|部署上线|上线|发布|提交|推送|开始|开始吧|开干|做吧|干吧|去做吧)(?:吧)?)$/i;
-const PROSE_WORDS_RE = /\b(?:is|are|was|were|has|have|had|does|do|did|can|could|should|would|will|keeps?|makes?|please|help|fix|optimize|redesign|investigate|explain|why|how|what|when|where|our|my|the|this|that|website|page|app|module|workflow)\b/i;
-const SINGLE_LINE_CMD_RE = /^(?:pwd|git\s+(?:status|diff|log|branch|checkout|switch|pull|push|fetch|add|commit|stash|rebase|merge|reset|restore|show|tag|remote|clone|init|rev-parse|cherry-pick|worktree)(?:\s+.*)?|(?:npm|pnpm|yarn|bun)\s+(?:run|test|install|i|add|remove|rm|build|dev|start|lint|exec|dlx|ci|update|outdated|audit|ls|list|pack|publish|-v|--version)(?:\s+.*)?|(?:pytest|vitest|jest)(?:\s+(?:-[\w-]+|[\w./:=*?-]+))*|(?:ls|cd|cat|rg|grep)(?:\s+(?:-[\w-]+|['"][^'"]+['"]|[^\s,;?!]+)){0,4})$/;
 // Skip bare single-token /skill, @mention, $skill calls and built-in host control commands,
 // but let `/skill <task body>` or `@file <task body>` pass through to the router.
-const CONTROL_CMD_RE = /^\/(?:compact|clear|plan|goal|schedule|browser|grill-me|teamwork|learn|boost|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?)(?:\s|$)/i;
-const OPTIMIZER_HEADING_RE = /^#{2,4}\s*(?:优化后的提问|优化后的提示词|Optimized Prompt)(?:$|[\s:：\-—(（])/i;
+const CONTROL_CMD_RE = /^\/(?:compact|clear|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?(?=\s+(?:lite|full|ultra|off|status)\s*$))(?:\s|$)/i;
 const SKILL_META_RE = /(?:(?:这个|该|当前|本|此)\s*(?:skill|技能|hook|钩子|扩展|插件|脚本|提示词优化器)|SKILL\.md|\b(?:this|the)\s+(?:skill|hook|extension|plugin|script|repo|readme|prompt-optimizer)\b|^(?:(?:还有|有|存在|哪里有)(?:什么|啥)?问题|为什么(?:没触发|不触发|会触发|没生效|不生效|老是|总是)|(?:怎么|如何)(?:用|安装|配置|工作|触发|关闭|开启|修复|优化)|(?:审查|检查|修复|优化|改进|重构|调试)(?:一下)?(?:这个|该|当前|本)?\s*(?:skill|技能|hook|钩子|扩展|插件|脚本)|what(?:'s| is) wrong|any (?:issues?|bugs?|problems?)|how does (?:this|it) work|why (?:didn't|did|doesn't|isn't) (?:this|it)|(?:review|audit|inspect|debug|fix|edit|update|refactor|improve)\s+(?:this|the|your|its)?\s*(?:skill|hook|extension|plugin|script|prompt-optimizer)\b))/i;
 const STATE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -92,66 +86,6 @@ function isOptimizeOnly(text, explicit = false) {
   const rem = leadBeforePastedPrompt.slice(rewrite[0].length).replace(/^\s*(?:(?:一下|一遍|的内容|的文字)\s*)+/, '').trim();
   const remClauses = splitClauses(rem);
   return remClauses.length > 0 && remClauses.every((part) => noExecution.test(part) || inContextOutputOnly.test(part) || explicitClauseOnly.test(part));
-}
-
-function isSingleLineCliCommand(text) {
-  if (!text || text.includes('\n')) return false;
-  if (/[,?!。，？！\u4e00-\u9fff]/.test(text)) return false;
-  if (PROSE_WORDS_RE.test(text.replace(/(['"]).*?\1/g, ''))) return false;
-  return SINGLE_LINE_CMD_RE.test(text);
-}
-
-function stripCodeFences(text) {
-  const lines = String(text || '').split(/\r?\n/);
-  const kept = [];
-  let fenceChar = '';
-  let fenceLen = 0;
-  for (const line of lines) {
-    const trimmed = line.trimStart();
-    if (!fenceChar) {
-      const open = trimmed.match(/^(`{3,}|~{3,})/);
-      if (open) {
-        fenceChar = open[1][0];
-        fenceLen = open[1].length;
-        continue;
-      }
-      kept.push(line);
-    } else {
-      const close = trimmed.match(/^(`{3,}|~{3,})\s*$/);
-      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
-        fenceChar = '';
-        fenceLen = 0;
-      }
-    }
-  }
-  return kept.join('\n').trim();
-}
-
-// Language-neutral: a short reply made of a heading immediately followed by a blockquote (and confirmation line) is the optimized prompt.
-function looksLikeOptimizedPrompt(text) {
-  const t = stripCodeFences(text);
-  if (!t || t.length > 3000) return false;
-  if (/(?:^|\n)---+\s*(?:\n|$)/.test(t)) return false;
-  const lines = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length < 2) return false;
-  if (!/^#{2,4}\s+\S/.test(lines[0])) return false;
-  if (lines.slice(1).some((l) => /^#{1,6}\s+\S/.test(l))) return false;
-  if (!/^>\s*\S/.test(lines[1])) return false;
-  let idx = 1;
-  while (idx < lines.length && /^>/.test(lines[idx])) idx++;
-  const trailing = lines.slice(idx);
-  if (trailing.length > 2) return false;
-  if (OPTIMIZER_HEADING_RE.test(lines[0])) return true;
-  if (t.length > 2000 || lines.length > 12 || trailing.length === 0) return false;
-  if (/^>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(lines[1])) return false;
-  return true;
-}
-
-function unwrapHarnessPrompt(text) {
-  const s = String(text || '').trim();
-  if (!s || !s.includes('<user_request>')) return s;
-  const m = s.match(/^(?:<(?:t3_code_instructions|runtime_info)\b[^>]*>[\s\S]*?<\/(?:t3_code_instructions|runtime_info)>\s*)*<user_request>([\s\S]*)<\/user_request>(?:\s*<(?:t3_code_instructions|runtime_info)\b[^>]*>[\s\S]*?<\/(?:t3_code_instructions|runtime_info)>)*\s*$/);
-  return m ? m[1].trim() : s;
 }
 
 function out(obj) {
@@ -313,29 +247,13 @@ function isExplicitUserInput(d) {
   return Boolean(d && d.type === 'USER_INPUT' && (d.source === 'USER_EXPLICIT' || d.source == null));
 }
 
-function stripTruncatedUserPrefix(text) {
-  let s = String(text || '').trim();
-  s = s.replace(/^<USER_REQUEST>\s*/i, '');
-  const t3Lead = /^(?:<(?:t3_code_instructions|runtime_info)\b[^>]*>[\s\S]*?<\/(?:t3_code_instructions|runtime_info)>\s*)*<user_request>\s*/i;
-  if (t3Lead.test(s)) {
-    s = s.replace(t3Lead, '');
-    const closeIdx = s.search(/<\/user_request>/i);
-    if (closeIdx >= 0) {
-      return { text: s.slice(0, closeIdx).trim(), exact: true };
-    }
-  }
-  return { text: s.trim(), exact: false };
-}
-
 function sameUserMessage(row, curText) {
   if (!row || !curText) return false;
   const rowText = extractUserText(row.content);
   if (!rowText) return false;
   if (rowText === curText) return true;
   if (Array.isArray(row.truncated_fields) && row.truncated_fields.includes('content')) {
-    const stripped = stripTruncatedUserPrefix(rowText);
-    if (stripped.exact) return stripped.text === curText;
-    const prefix = stripped.text.slice(0, 80);
+    const prefix = rowText.replace(/^<USER_REQUEST>\s*/, '').slice(0, 80);
     return prefix.length >= 20 && curText.startsWith(prefix);
   }
   return false;
@@ -407,6 +325,10 @@ function inspectTailFinishAndTruth(rows, fromIdx) {
       const completedId = (senderMatch && senderMatch[1]) || (taskMatch && taskMatch[1]) || null;
       if (completedId) pendingTaskIds.delete(completedId);
       else if (!hasMessageEnvelope) hasAnonRunningAfterSys = false;
+    } else if (r.type === 'GENERIC' && r.status === 'DONE') {
+      // DONE acknowledges creation. The result arrives later as a message from this conversation.
+      const child = c.match(/(?:^|\n)Created the following subagent:\s*\{\s*"conversationId"\s*:\s*"([^"\s]+)"/);
+      if (child) pendingTaskIds.add(child[1]);
     } else if (r.status === 'RUNNING') {
       const tm = c.match(/task id:\s*([^\s"'`.,;]+)/i);
       if (tm) pendingTaskIds.add(tm[1]);
@@ -802,7 +724,7 @@ function claimTurnOrRefresh(convId, payload, tx, digest, outerMeta, nextEnabled,
 
     if (isSameTurn) {
       let stateToWrite = upgradedState !== prev ? upgradedState : null;
-      if (nextEnabled && prev && prev.nextEligible) {
+      if (nextEnabled && prev && prev.nextEligible && prev.requestedAt == null) {
         const lastNext = Math.max(
           prev.lastNextStepAt != null ? Number(prev.lastNextStepAt) : -1,
           tx && tx.latestNextStepInjectStep != null ? Number(tx.latestNextStepInjectStep) : -1
@@ -921,64 +843,11 @@ function injectOutput(text) {
   return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
 }
 
-// Pointer-only injections: the rules live in SKILL.md, so each turn pays ~300 B instead of ~4 KB.
-function gateInstruction(isExplicit, optimizeOnly = false, isFollowUp = false) {
-  const format = optimizeOnly ? ' Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.' : '';
-  if (isExplicit) {
-    return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing: read ${SKILL_PATH} and follow sections 2–3.${format} Do not execute the task or modify files.`;
-  }
-  const lead = isFollowUp
-    ? 'NEW USER TURN (follow-up): decide again; prior context does not make a vague follow-up concrete. '
-    : '';
-  return [
-    '[PROMPT-OPTIMIZER ROUTER]',
-    `${lead}Before any tool, decide: SKIP (chat, ack, concrete or one-step ask) → just act; exactly one blocking gap → ask that one question; vague substantive work → REWRITE (full criteria: section 1 of ${SKILL_PATH}; read it only on REWRITE), output the rewrite, wait.${format}`,
-  ].join('\n');
-}
-
-function nextStepInstruction() {
-  return `[PROMPT-OPTIMIZER NEXT-STEP]\nBefore ending your final reply, apply section 5 of ${SKILL_PATH}: if a high-value next step remains, append after any closing notes: blank line, \`---\`, a bold label (put any prerequisite user action in it), blank line, then exactly 1 plain-text next prompt; otherwise stay silent.`;
-}
-
 function nextStepRefreshInstruction(afterCompaction) {
   const lead = afterCompaction
     ? 'Context was compacted (this turn only; resume prompt routing on the next user message):'
     : 'Long-turn reminder (this turn only; resume prompt routing on the next user message):';
-  return `${lead}\n${nextStepInstruction()}`;
-}
-
-function composeInstruction(primary, includeNext, routerLast = false) {
-  if (routerLast && includeNext && primary) {
-    return [nextStepInstruction(), primary].join('\n\n');
-  }
-  return [primary, includeNext ? nextStepInstruction() : ''].filter(Boolean).join('\n\n');
-}
-
-function pendingReplyInstruction() {
-  return `[PROMPT-OPTIMIZER PENDING-REPLY]\nThe user is answering your optimized prompt: approve → run it now, no re-optimizing; original/raw → run the original; edits → show the revised prompt and wait (run it if told to); unrelated new task → route it per section 1 of ${SKILL_PATH}.`;
-}
-
-function classifyNonTask(text) {
-  if (BYPASS_PREFIX_RE.test(text)) return 'silent';
-  if (isSingleLineCliCommand(text)) return 'silent';
-  if (text.length > 240) return 'task';
-  const stripped = text.replace(/^[\s"'`“”‘’（(【\[]+/, '').replace(/[\s"'`“”‘’）)】\]。，,！!？?；;：:.]+$/, '');
-  if (!stripped || PURE_ACK_RE.test(stripped)) return 'silent';
-  if (ACTION_ACK_RE.test(stripped) || SHORT_FOLLOWUP_RE.test(stripped) || CONTEXT_ONLY_RE.test(stripped)) return 'actionable';
-  if (ACK_LEAD_RE.test(stripped)) {
-    const tail = stripped.replace(ACK_LEAD_RE, '').trim();
-    if (!tail) return 'silent';
-    if (
-      PURE_ACK_RE.test(tail) ||
-      ACTION_ACK_RE.test(tail) ||
-      SHORT_FOLLOWUP_RE.test(tail) ||
-      CONTEXT_ONLY_RE.test(tail) ||
-      SHORT_DELEGATION_TAIL_RE.test(tail)
-    ) {
-      return 'actionable';
-    }
-  }
-  return 'task';
+  return `${lead}\n${nextStepInstruction(SKILL_PATH)}`;
 }
 
 function handleCommand(convId, session, argText, optimizeOnly) {
@@ -1025,7 +894,7 @@ function handleCommand(convId, session, argText, optimizeOnly) {
 
   // Explicit invocation with a payload works even when auto mode is off.
   writeSession(convId, { ...session, explicitRewrite: !optimizeOnly });
-  return out(injectOutput(gateInstruction(true, optimizeOnly)));
+  return out(injectOutput(gateInstruction(true, SKILL_PATH, optimizeOnly)));
 }
 
 function cmdPrompt(payload) {
@@ -1040,7 +909,8 @@ function cmdPrompt(payload) {
   const session = readSession(convId);
   const cmdMatch = text.match(/^[/@$]prompt-optimizer(?:[:：]prompt-optimizer)?(?:\s+([\s\S]*))?$/i);
   const cmdArg = cmdMatch ? (cmdMatch[1] || '').trim() : '';
-  const { rewriteEnabled, nextEnabled } = resolveModes(session);
+  const { rewriteEnabled, nextEnabled: nextMode } = resolveModes(session);
+  const nextEnabled = nextMode && !OMIT_NEXT_RE.test(text);
   const isBypass = BYPASS_PREFIX_RE.test(text);
   const optimizeOnly = cmdMatch
     ? isOptimizeOnly(cmdArg, true)
@@ -1056,11 +926,8 @@ function cmdPrompt(payload) {
   const isAwaiting = (rewriteEnabled || session.explicitRewrite) && tx.hasTranscriptTruth && tx.lastReplyWasOptimizerPrompt;
   const isControl = isControlCommand(text);
   const isAnswer = /^A1:\s/.test(text);
-  const kind = classifyNonTask(text);
   const willHandleCmd = Boolean(cmdMatch && !isMetaCmd);
-  const nextEligible = !optimizeOnly && !willHandleCmd && !isControl && !isAnswer && (
-    isAwaiting ? !isBypass : (kind !== 'silent')
-  );
+  const nextEligible = nextEnabled && !optimizeOnly && !willHandleCmd && !isControl && !isAnswer && !isBypass;
 
   const claim = claimTurnOrRefresh(convId, payload, tx, digest, curBlocks.outerMeta, nextEnabled, nextEligible);
   if (claim.action === 'skip') return out({});
@@ -1074,7 +941,7 @@ function cmdPrompt(payload) {
 
   if (optimizeOnly) {
     if (session.explicitRewrite) writeSession(convId, { ...session, explicitRewrite: false });
-    return out(injectOutput(gateInstruction(true, true)));
+    return out(injectOutput(gateInstruction(true, SKILL_PATH, true)));
   }
 
   if (isControl) {
@@ -1099,27 +966,76 @@ function cmdPrompt(payload) {
       return out({});
     }
     if (rewriteEnabled && session.explicitRewrite) writeSession(convId, { ...session, explicitRewrite: false });
-    return out(injectOutput(composeInstruction(pendingReplyInstruction(), nextEnabled)));
+    return out(injectOutput(composeInstruction(pendingReplyInstruction(SKILL_PATH), nextEnabled, false, SKILL_PATH)));
   }
 
   if (!rewriteEnabled && !nextEnabled) return out({});
 
-  if (kind === 'silent') return out({});
+  if (isBypass) return out({});
 
-  if (kind === 'actionable' || !rewriteEnabled) {
+  if (!rewriteEnabled) {
     if (!nextEnabled) return out({});
-    return out(injectOutput(nextStepInstruction()));
+    return out(injectOutput(nextStepInstruction(SKILL_PATH)));
   }
 
   const isFollowUp = Boolean(tx.sawPriorTurn || claim.hadPriorTurn);
-  return out(injectOutput(composeInstruction(gateInstruction(false, false, isFollowUp), nextEnabled, true)));
+  return out(injectOutput(composeInstruction(gateInstruction(false, SKILL_PATH, false, isFollowUp), nextEnabled, true, SKILL_PATH)));
+}
+
+function stopTail(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    return readTranscriptSliceRows(fd, Math.max(0, size - 1024 * 1024), size).rows;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function cmdStop(payload) {
+  const { conversationId, transcriptPath, rootConversationId } = payload;
+  if (!conversationId || !transcriptPath || payload.fullyIdle !== true ||
+      payload.terminationReason !== 'NO_TOOL_CALL' || payload.error || ['aborted', 'error'].includes(payload.status) ||
+      (rootConversationId && rootConversationId !== conversationId) ||
+      !resolveModes(readSession(conversationId)).nextEnabled) return out({});
+
+  const file = path.join(STATE_DIR, 'turn-' + hashId(conversationId) + '.json');
+  const rows = stopTail(transcriptPath);
+  let last = rows.at(-1);
+  if (last?.truncated_fields?.includes('content')) {
+    const full = stopTail(path.join(path.dirname(transcriptPath), 'transcript_full.jsonl')).at(-1);
+    if (!full || full.step_index !== last.step_index || full.type !== last.type || full.created_at !== last.created_at) return out({});
+    last = full;
+  }
+  if (last?.type !== 'PLANNER_RESPONSE' || last.tool_calls?.length || last.truncated_fields?.includes('content') ||
+      (last.status && last.status !== 'DONE')) return out({});
+  const reason = nextReason(last.content);
+  if (!reason) return out({});
+
+  const digest = digestText(extractUserText(payload.lastUserInput));
+  return out(withTurnLock(conversationId, () => {
+    const turn = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!turn.nextEligible || turn.digest !== digest || turn.lastNextStepAt < 0 ||
+        !(last.step_index >= turn.lastNextStepAt)) return {};
+    const user = rows.findLast(isExplicitUserInput);
+    if (user && (turn.stepNum != null ? turn.stepNum !== user.step_index : !sameUserMessage(user, extractUserText(payload.lastUserInput)))) return {};
+    const reply = digestText(last.content);
+    const revised = turn.requestedAt != null && !rows.some(row =>
+      row.step_index > turn.requestedAt && row.type === 'PLANNER_RESPONSE' && row.tool_calls?.length);
+    if (revised && (!payload.continuationActive || turn.rechecked || turn.reply === reply ||
+        last.step_index <= turn.requestedAt)) return {};
+    atomicWrite(file, JSON.stringify({ ...turn, requestedAt: last.step_index, reply, rechecked: turn.rechecked || revised }));
+    return { decision: 'continue', reason };
+  }, {}));
 }
 
 function main() {
   let raw = '';
   try {
     raw = fs.readFileSync(0, 'utf8');
-  } catch (_) {}
+  } catch (error) {
+    return out({});
+  }
   let payload = {};
   try {
     const parsed = JSON.parse(raw || '{}');
@@ -1131,7 +1047,10 @@ function main() {
   try {
     const cmd = process.argv[2] || 'prompt';
     if (cmd === 'prompt') return cmdPrompt(payload);
-  } catch (_) {}
+    if (cmd === 'stop') return cmdStop(payload);
+  } catch (error) {
+    if (error.code !== 'ENOENT') process.stderr.write('prompt-optimizer: ' + (error.code || error.name) + '\n');
+  }
   return out({});
 }
 

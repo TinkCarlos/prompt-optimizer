@@ -37,23 +37,23 @@ try {
   );
   assert(
     ctx.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
-    ctx.includes('Before ending your final reply') &&
+    ctx.includes('until the final hook') &&
     ctx.includes('section 5 of') &&
-    ctx.includes('after any closing notes: blank line, `---`, a bold label (put any prerequisite user action in it), blank line') &&
-    ctx.includes('exactly 1') &&
-    ctx.includes('otherwise stay silent') &&
+    ctx.includes('No suggestion yet') &&
+    ctx.includes('approval question') &&
+    ctx.includes('Never on rewrite') &&
     Buffer.byteLength(ctx) <= 900
   );
   assert(ctx.includes(path.join('.claude', 'skills', 'prompt-optimizer', 'SKILL.md')));
-  assert(!context('claude', { session_id: 's1b', prompt: 'you decide' }).includes('[PROMPT-OPTIMIZER ROUTER]') && context('claude', { session_id: 's1b', prompt: 'you decide' }).includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
-  assert.strictEqual(run('claude', { session_id: 's1c', prompt: 'gracias' }), '');
+  assert(context('claude', { session_id: 's1b', prompt: 'you decide' }).includes('[PROMPT-OPTIMIZER ROUTER]') && context('claude', { session_id: 's1b', prompt: 'you decide' }).includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
+  assert(context('claude', { session_id: 's1c', prompt: 'gracias' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
 
   // Codex: the skill path points at the Codex skills folder, and NEXT-STEP defaults to on.
   ctx = context('codex', { session_id: 's2', prompt: 'make a deck introducing the new product' });
   assert(ctx.includes(path.join('.codex', 'skills', 'prompt-optimizer', 'SKILL.md')));
   assert(ctx.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
   const codexActCtx = context('codex', { session_id: 's2-ctx', prompt: 'you decide' });
-  assert(!codexActCtx.includes('[PROMPT-OPTIMIZER ROUTER]') && codexActCtx.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
+  assert(codexActCtx.includes('[PROMPT-OPTIMIZER ROUTER]') && codexActCtx.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
 
   // A stale awaiting flag is ignored when the previous assistant reply was an ordinary answer (Claude Code log shape).
   const claudeTx = path.join(tmp, 'claude.jsonl');
@@ -87,10 +87,11 @@ try {
   }) + '\n');
   assert(context('codex', { session_id: 's3x-fp', transcript_path: codexFooterTx, prompt: 'check auth flow too' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
 
-  // Silent paths: acknowledgements, machine prompts (including Codex question replies), "raw:" bypass, bare/control slash commands; "you decide" carries NEXT-STEP only.
+  // Natural language always reaches the model. Machine input, controls and bypasses stay silent.
+  assert(context('codex', { session_id: 's4', prompt: 'gracias' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
   const codexDecide = context('codex', { session_id: 's4-act', prompt: 'you decide' });
-  assert(!codexDecide.includes('[PROMPT-OPTIMIZER ROUTER]') && codexDecide.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), 'you decide');
-  for (const prompt of ['gracias', '[KROUTER_PROACTIVE] hi', '<send_user_message_question_reply> [{"questionItem":"1"}]', 'raw: fix the typo', '/compact', '/compact focus on tests', '/ponytail off', '/frontend-design-lab']) {
+  assert(codexDecide.includes('[PROMPT-OPTIMIZER ROUTER]') && codexDecide.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), 'you decide');
+  for (const prompt of ['[KROUTER_PROACTIVE] hi', '<send_user_message_question_reply> [{"questionItem":"1"}]', 'raw: fix the typo', '/compact', '/compact focus on tests', '/ponytail off', '/frontend-design-lab']) {
     assert.strictEqual(run('codex', { session_id: 's4', prompt }), '', prompt);
   }
 
@@ -146,11 +147,12 @@ try {
   // Broken input fails open: no output, no crash.
   assert.strictEqual(execFileSync(process.execPath, [HOOK, 'codex'], { input: '{bad json', encoding: 'utf8' }).trim(), '');
 
-  // T3 Code harness wrapper unwrapping
-  const wrapT3 = (body) => `<t3_code_instructions>\n## T3 Code\n</t3_code_instructions>\n\n<user_request>\n${body}\n</user_request><runtime_info>info</runtime_info>`;
-  assert(context('claude', { session_id: 's-t3', prompt: wrapT3('/prompt-optimizer status') }).includes('[PROMPT-OPTIMIZER CONFIG]'));
-  assert.strictEqual(run('claude', { session_id: 's-t3', prompt: wrapT3('raw: fix typo') }), '');
-  assert.strictEqual(run('claude', { session_id: 's-t3', prompt: wrapT3('好的') }), '');
+  // Literal XML cannot invoke a command. The host menu can still pass one through.
+  for (const host of ['claude', 'codex']) {
+    const session_id = 'literal-' + host;
+    assert(context(host, { session_id, prompt: '<user_request>/prompt-optimizer status</user_request>' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
+    assert(context(host, { session_id, prompt: '/plan <skill-bridge>menu</skill-bridge> /prompt-optimizer status' }).includes('[PROMPT-OPTIMIZER CONFIG]'));
+  }
 
   // $prompt-optimizer meta-question routes normally instead of hijacking as EXPLICIT
   const metaCtx = context('claude', { session_id: 's-meta', prompt: '$prompt-optimizer 这个skill还有什么问题么？' });
@@ -344,7 +346,7 @@ try {
 
   context('claude', { session_id: 's-claude-no-tx', prompt: '/prompt-optimizer next on' });
   assert(context('claude', { session_id: 's-claude-no-tx', prompt: 'make a deck' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
-  assert.strictEqual(run('claude', { session_id: 's-claude-no-tx', prompt: '同意' }), '');
+  assert(context('claude', { session_id: 's-claude-no-tx', prompt: '同意' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
   const claudeNoTxContinue = context('claude', { session_id: 's-claude-no-tx', prompt: '继续' });
   assert(!claudeNoTxContinue.includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && claudeNoTxContinue.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
   assert(context('claude', { session_id: 's-claude-no-tx', prompt: '帮我写个周报' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
@@ -366,7 +368,7 @@ try {
   assert.strictEqual(run('codex', { session_id: 's-codex-keep', turn_id: 't1d', prompt: '<send_user_message_question_reply> [{"questionItem":"1"}]' }), '');
   assert(context('codex', { session_id: 's-codex-keep', turn_id: 't2', prompt: 'approve' }).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
   assert.strictEqual(run('codex', { session_id: 's-codex-keep', hook_event_name: 'Stop', turn_id: 't2', last_assistant_message: 'Deck finalized.' }), '');
-  assert.strictEqual(run('codex', { session_id: 's-codex-keep', turn_id: 't3', prompt: 'make another deck' }), '');
+  assert.strictEqual(run('codex', { session_id: 's-codex-keep', turn_id: 'turn-3', prompt: 'make another deck' }), '');
 
   const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
   assert(
@@ -387,8 +389,8 @@ try {
     claudeSkillAware.includes('section 1 of') &&
     claudeSkillAware.includes('section 5 of') &&
     claudeSkillAware.includes('exactly one blocking gap') &&
-    claudeSkillAware.includes('blank line') &&
-    claudeSkillAware.includes('prerequisite user action') &&
+    claudeSkillAware.includes('No suggestion yet') &&
+    claudeSkillAware.includes('待回传') &&
     Buffer.byteLength(claudeSkillAware) <= 900,
     'claude host injects compact pointer-only router and next-step referencing Claude SKILL.md'
   );
@@ -399,8 +401,8 @@ try {
     codexSkillAware.includes('section 1 of') &&
     codexSkillAware.includes('section 5 of') &&
     codexSkillAware.includes('exactly one blocking gap') &&
-    codexSkillAware.includes('blank line') &&
-    codexSkillAware.includes('prerequisite user action') &&
+    codexSkillAware.includes('No suggestion yet') &&
+    codexSkillAware.includes('待回传') &&
     Buffer.byteLength(codexSkillAware) <= 900,
     'codex host injects compact pointer-only router and next-step referencing Codex SKILL.md'
   );

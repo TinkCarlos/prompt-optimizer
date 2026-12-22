@@ -1,35 +1,27 @@
 #!/usr/bin/env node
 'use strict';
-// Cross-host UserPromptSubmit hook and Codex Stop check for prompt-optimizer.
+// Cross-host UserPromptSubmit hook and Stop check for prompt-optimizer.
 
 const crypto = require('crypto');
 const fs = require('fs');
+const {
+  OMIT_NEXT_RE, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
+  nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
+} = require('./prompt-optimizer-policy.cjs');
 const os = require('os');
 const path = require('path');
 
 const HOST = (process.argv[2] || 'claude').toLowerCase();
 const STATE_ROOT = process.env.PROMPT_OPTIMIZER_STATE_DIR || path.join(os.homedir(), '.agents', 'hooks-state', 'prompt-optimizer');
 const DEFAULT_NEXT_MODE = 'on';
-const DEFAULT_SKILL = HOST === 'codex'
-  ? path.join(os.homedir(), '.codex', 'skills', 'prompt-optimizer', 'SKILL.md')
-  : path.join(os.homedir(), '.claude', 'skills', 'prompt-optimizer', 'SKILL.md');
+const DEFAULT_SKILL = path.join(os.homedir(), '.' + HOST, 'skills', 'prompt-optimizer', 'SKILL.md');
 const SKILL_PATH = process.env.PROMPT_OPTIMIZER_SKILL_PATH || DEFAULT_SKILL;
 
 const BYPASS_PREFIX_RE = /^(?:(?:raw|原文|直接)\s*[:：]|(?:不优化|跳过优化)(?:\s*[:：]|\s|$))/i;
-const PURE_ACK_RE = /^(?:同意|确认|好的?|好了|可以|可以了|行|行了|嗯|是的?|对|收到|明白|知道了|了解|懂了|没事了|不用改了|弄好了|搞定了|完成了|做完了|登好了|登录好了|绑好了|谢谢|感谢|没问题|按这个来?|就这样|发吧|执行|按原话|跳过优化|跳过|不用了|取消|算了|停止|ok|okay|yes|no|y|n|lgtm|looks\s+good|选\s*\d+|第\s*\d+\s*[个项条]?|sí|si|vale|gracias|oui|merci|ja|danke|はい|了解です?|ありがとう|네|좋아요|감사합니다|да|спасибо|[a-d1-4])$/i;
-const ACTION_ACK_RE = /^(?:继续|go|continue|proceed)$/i;
-const ACK_LEAD_RE = /^(?:同意|确认|好的|好了|弄好了|搞定了|继续|可以|没问题|按这个来?|就这样|发吧|执行|按原话|跳过优化)(?:[，,。.！!\s]+|$)/i;
-const SHORT_DELEGATION_TAIL_RE = /^(?:(?:那就|那|请)?(?:你来帮我|你来|你帮我|帮我|直接|先)?(?:继续|弄|绑|搞|跑|试|查|看|修|改|发|推|提|建|装|配|同步|部署|上线|验证|测试|处理)(?:一下|吧|呗)?)$/;
-const SHORT_FOLLOWUP_RE = /^(?:(?:下面|接下来|下一步|然后|后面)(?:该|要)?(?:做什么|怎么做|干什么|呢)|下一步(?:呢)?|继续吧|然后呢)[？?！!。.]*$/i;
-const CONTEXT_ONLY_RE = /^(?:you decide|up to you|your call|do what you (?:recommend|suggest)|go ahead|do it|(?:fix|deploy|ship|publish|commit|push)(?: it)?|你(?:自己|来)?(?:决定|定吧?|看着办|安排吧?)|听你的|按照?你(?:的)?(?:推荐|建议|说|方案|计划)的?(?:做|来|办|改)?(?:吧)?|(?:那就)?(?:修复|修吧|改吧|部署|部署上线|上线|发布|提交|推送|开始|开始吧|开干|做吧|干吧|去做吧)(?:吧)?)$/i;
-const PROSE_WORDS_RE = /\b(?:is|are|was|were|has|have|had|does|do|did|can|could|should|would|will|keeps?|makes?|please|help|fix|optimize|redesign|investigate|explain|why|how|what|when|where|our|my|the|this|that|website|page|app|module|workflow)\b/i;
-const SINGLE_LINE_CMD_RE = /^(?:pwd|git\s+(?:status|diff|log|branch|checkout|switch|pull|push|fetch|add|commit|stash|rebase|merge|reset|restore|show|tag|remote|clone|init|rev-parse|cherry-pick|worktree)(?:\s+.*)?|(?:npm|pnpm|yarn|bun)\s+(?:run|test|install|i|add|remove|rm|build|dev|start|lint|exec|dlx|ci|update|outdated|audit|ls|list|pack|publish|-v|--version)(?:\s+.*)?|(?:pytest|vitest|jest)(?:\s+(?:-[\w-]+|[\w./:=*?-]+))*|(?:ls|cd|cat|rg|grep)(?:\s+(?:-[\w-]+|['"][^'"]+['"]|[^\s,;?!]+)){0,4})$/;
 // Skip bare single-token /skill, @mention, $skill calls and built-in host control commands,
 // but let `/skill <task body>` or `@file <task body>` pass through to the router.
-const CONTROL_CMD_RE = /^\/(?:compact|clear|plan|goal|schedule|browser|grill-me|teamwork|learn|boost|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?)(?:\s|$)/i;
+const CONTROL_CMD_RE = /^\/(?:compact|clear|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?(?=\s+(?:lite|full|ultra|off|status)\s*$))(?:\s|$)/i;
 const MACHINE_RE = /^\s*(?:<\\?~?(?:hook_prompt|system-reminder|task-notification|cross-session-message|side-sessions-event|ci-monitor-event|send_user_message_question_reply)\b|\[(?:KROUTER_PROACTIVE|LMEMORY_PROACTIVE|PROMPT-OPTIMIZER)\b)/i;
-const OMIT_NEXT_RE = /(?:不要|不用|无需|不必|禁止)(?:再)?(?:给出?|提供|附上?|添加|写|输出)\s*(?:任何\s*)?(?:下一步|后续)(?:的)?(?:建议|指令|提示词)|\b(?:no|omit|skip|(?:do not|don['’]t) (?:add|include|give|provide))\s+(?:any\s+)?(?:next[ -]step|follow[ -]up)(?:\s+(?:suggestions?|prompts?))?\b/i;
-const OPTIMIZER_HEADING_RE = /^#{2,4}\s*(?:优化后的提问|优化后的提示词|Optimized Prompt)(?:$|[\s:：\-—(（])/i;
 const SKILL_META_RE = /(?:(?:这个|该|当前|本|此)\s*(?:skill|技能|hook|钩子|扩展|插件|脚本|提示词优化器)|SKILL\.md|\b(?:this|the)\s+(?:skill|hook|extension|plugin|script|repo|readme|prompt-optimizer)\b|^(?:(?:还有|有|存在|哪里有)(?:什么|啥)?问题|为什么(?:没触发|不触发|会触发|没生效|不生效|老是|总是)|(?:怎么|如何)(?:用|安装|配置|工作|触发|关闭|开启|修复|优化)|(?:审查|检查|修复|优化|改进|重构|调试)(?:一下)?(?:这个|该|当前|本)?\s*(?:skill|技能|hook|钩子|扩展|插件|脚本)|what(?:'s| is) wrong|any (?:issues?|bugs?|problems?)|how does (?:this|it) work|why (?:didn't|did|doesn't|isn't) (?:this|it)|(?:review|audit|inspect|debug|fix|edit|update|refactor|improve)\s+(?:this|the|your|its)?\s*(?:skill|hook|extension|plugin|script|prompt-optimizer)\b))/i;
 const STATE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -95,66 +87,6 @@ function isOptimizeOnly(text, explicit = false) {
   const rem = leadBeforePastedPrompt.slice(rewrite[0].length).replace(/^\s*(?:(?:一下|一遍|的内容|的文字)\s*)+/, '').trim();
   const remClauses = splitClauses(rem);
   return remClauses.length > 0 && remClauses.every((part) => noExecution.test(part) || inContextOutputOnly.test(part) || explicitClauseOnly.test(part));
-}
-
-function isSingleLineCliCommand(text) {
-  if (!text || text.includes('\n')) return false;
-  if (/[,?!。，？！\u4e00-\u9fff]/.test(text)) return false;
-  if (PROSE_WORDS_RE.test(text.replace(/(['"]).*?\1/g, ''))) return false;
-  return SINGLE_LINE_CMD_RE.test(text);
-}
-
-function stripCodeFences(text) {
-  const lines = String(text || '').split(/\r?\n/);
-  const kept = [];
-  let fenceChar = '';
-  let fenceLen = 0;
-  for (const line of lines) {
-    const trimmed = line.trimStart();
-    if (!fenceChar) {
-      const open = trimmed.match(/^(`{3,}|~{3,})/);
-      if (open) {
-        fenceChar = open[1][0];
-        fenceLen = open[1].length;
-        continue;
-      }
-      kept.push(line);
-    } else {
-      const close = trimmed.match(/^(`{3,}|~{3,})\s*$/);
-      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
-        fenceChar = '';
-        fenceLen = 0;
-      }
-    }
-  }
-  return kept.join('\n').trim();
-}
-
-// Language-neutral: a short reply made of a heading immediately followed by a blockquote (and confirmation line) is the optimized prompt.
-function looksLikeOptimizedPrompt(text) {
-  const t = stripCodeFences(text);
-  if (!t || t.length > 3000) return false;
-  if (/(?:^|\n)---+\s*(?:\n|$)/.test(t)) return false;
-  const lines = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length < 2) return false;
-  if (!/^#{2,4}\s+\S/.test(lines[0])) return false;
-  if (lines.slice(1).some((l) => /^#{1,6}\s+\S/.test(l))) return false;
-  if (!/^>\s*\S/.test(lines[1])) return false;
-  let idx = 1;
-  while (idx < lines.length && /^>/.test(lines[idx])) idx++;
-  const trailing = lines.slice(idx);
-  if (trailing.length > 2) return false;
-  if (OPTIMIZER_HEADING_RE.test(lines[0])) return true;
-  if (t.length > 2000 || lines.length > 12 || trailing.length === 0) return false;
-  if (/^>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(lines[1])) return false;
-  return true;
-}
-
-function unwrapHarnessPrompt(text) {
-  const s = String(text || '').trim();
-  if (!s || !s.includes('<user_request>')) return s;
-  const m = s.match(/^(?:<(?:t3_code_instructions|runtime_info)\b[^>]*>[\s\S]*?<\/(?:t3_code_instructions|runtime_info)>\s*)*<user_request>([\s\S]*)<\/user_request>(?:\s*<(?:t3_code_instructions|runtime_info)\b[^>]*>[\s\S]*?<\/(?:t3_code_instructions|runtime_info)>)*\s*$/);
-  return m ? m[1].trim() : s;
 }
 
 function out(obj) {
@@ -424,70 +356,64 @@ function wrapContext(text, eventName) {
   };
 }
 
-// Pointer-only injections: the rules live in SKILL.md, so each turn pays ~360–800 B instead of ~7 KB.
-function gateInstruction(isExplicit, optimizeOnly = false, isFollowUp = false) {
-  const format = optimizeOnly ? ' Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.' : '';
-  if (isExplicit) {
-    return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing: read ${SKILL_PATH} and follow sections 2–3.${format} Do not execute the task or modify files.`;
-  }
-  const lead = isFollowUp
-    ? 'NEW USER TURN (follow-up): decide again; prior context does not make a vague follow-up concrete. '
-    : '';
-  return [
-    '[PROMPT-OPTIMIZER ROUTER]',
-    `${lead}Before any tool, decide: SKIP (chat, ack, concrete or one-step ask) → just act; exactly one blocking gap → ask that one question; vague substantive work → REWRITE (full criteria: section 1 of ${SKILL_PATH}; read it only on REWRITE), output the rewrite, wait.${format}`,
-  ].join('\n');
-}
-
-function nextStepInstruction() {
-  return `[PROMPT-OPTIMIZER NEXT-STEP]\nBefore ending your final reply, apply section 5 of ${SKILL_PATH}: if a high-value next step remains, append after any closing notes: blank line, \`---\`, a bold label (put any prerequisite user action in it), blank line, then exactly 1 plain-text next prompt; otherwise stay silent.`;
-}
-
 function nextStepRefreshInstruction(afterCompaction) {
   const lead = afterCompaction
     ? 'Context was compacted (this turn only; resume prompt routing on the next user message):'
     : 'Long-turn reminder (this turn only; resume prompt routing on the next user message):';
-  return `${lead}\n${nextStepInstruction()}`;
+  return `${lead}\n${nextStepInstruction(SKILL_PATH)}`;
 }
 
-function composeInstruction(primary, includeNext, routerLast = false) {
-  if (routerLast && includeNext && primary) {
-    return [nextStepInstruction(), primary].join('\n\n');
-  }
-  return [primary, includeNext ? nextStepInstruction() : ''].filter(Boolean).join('\n\n');
-}
-
-function codexNextTurnFile({ session_id, turn_id }, phase = 'injected') {
-  if (HOST !== 'codex' || !session_id || !turn_id) return null;
-  const identity = JSON.stringify(['codex-next', session_id, turn_id, phase]);
+function nextTurnFile({ session_id, turn_id }, phase = 'injected') {
+  if (!session_id || (HOST === 'codex' && !turn_id)) return null;
+  const identity = JSON.stringify([HOST + '-next', session_id, turn_id || '', phase]);
   return path.join(STATE_ROOT, 'turn-' + hashId(identity) + '.json');
 }
 
 function outputUserPrompt(payload, primary, includeNext, routerLast = false) {
-  const mark = includeNext && codexNextTurnFile(payload);
+  const mark = includeNext && nextTurnFile(payload);
   if (mark) {
     try {
-      atomicWrite(mark, '{}');
+      const turn = payload.turn_id ? {} : {
+        prompt: hashId(unwrapHarnessPrompt(payload.prompt)),
+        generation: crypto.randomUUID(),
+      };
+      atomicWrite(mark, JSON.stringify(turn));
       maybePruneStateDir(STATE_ROOT);
-    } catch (_) {}
+    } catch (error) {
+      process.stderr.write('prompt-optimizer: cannot record turn (' + (error.code || error.name) + ')\n');
+    }
   }
-  return out(wrapContext(composeInstruction(primary, includeNext, routerLast)));
-}
-
-function batchSections(text) {
-  const references = [...text.matchAll(/(?:批次(?:编号)?\s*(?:是|为|[:：#])?\s*|\bbatch(?:\s+id)?\s*[:#]?\s*)`?([0-9]+)`?/gi)];
-  const sections = new Map();
-  for (const [index, reference] of references.entries()) {
-    const id = reference[1];
-    const part = text.slice(index === 0 ? 0 : reference.index, references[index + 1]?.index);
-    sections.set(id, (sections.get(id) || '') + '\n' + part);
-  }
-  return sections.size > 1 ? [...sections.values()] : [text];
+  return out(wrapContext(composeInstruction(primary, includeNext, routerLast, SKILL_PATH)));
 }
 
 function rememberRewriteTurn(payload, session) {
   const confirmationTurn = HOST === 'codex' ? String(payload.turn_id || '') : '';
   writeSession(String(payload.session_id || 'default'), { ...session, explicitRewrite: true, confirmationTurn });
+}
+
+function stopEvidence(payload, turn) {
+  if (!payload.transcript_path || !fs.existsSync(payload.transcript_path)) return { toolId: '', preserveResult: HOST === 'codex' };
+  const fd = fs.openSync(payload.transcript_path, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const { rows } = readHostTranscriptSlice(fd, Math.max(0, size - 1024 * 1024), size);
+    if (turn.prompt) {
+      const idx = rows.findLastIndex(row => getEntryRole(row) === 'user' && extractClaudeCodexText(row));
+      const user = rows[idx];
+      if (user && hashId(unwrapHarnessPrompt(extractClaudeCodexText(user))) !== turn.prompt) return null;
+      const reply = rows.slice(idx + 1).findLast(row => getEntryRole(row) === 'assistant' && extractClaudeCodexText(row));
+      if (!reply || extractClaudeCodexText(reply).trim() !== payload.last_assistant_message.trim()) return null;
+    }
+    const tool = rows.findLast(row => row.payload?.type === 'function_call_output' ||
+      row.payload?.type === 'custom_tool_call_output' || row.message?.content?.some?.(part => part.type === 'tool_result'));
+    const meta = HOST === 'codex' && (size <= 1024 * 1024 ? rows[0] : readHostTranscriptSlice(fd, 0, 256 * 1024).rows[0]);
+    return {
+      toolId: tool?.payload?.call_id || tool?.uuid || '',
+      preserveResult: meta?.type === 'session_meta' && meta.payload?.source === 'exec',
+    };
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function checkCodexStop(payload, session) {
@@ -501,74 +427,38 @@ function checkCodexStop(payload, session) {
       explicitRewrite: confirmed ? session.explicitRewrite : false,
     });
   }
-  const mark = codexNextTurnFile(payload);
-  if (!mark) return;
-  // Consume the current turn's marker before deciding whether to request a continuation.
+  const mark = nextTurnFile(payload);
+  if (!mark || !fs.existsSync(mark)) return;
+  // Only resume a peer hook's continuation after observing this turn's initial Stop.
+  const turn = JSON.parse(fs.readFileSync(mark, 'utf8'));
+  if (payload.stop_hook_active && !turn.seen) return;
+  if (session.suppressNext || !resolveModes(session).nextEnabled ||
+      payload.agent_id || payload.error || ['aborted', 'error'].includes(payload.status)) return;
+  const reason = !payload.background_tasks?.length && nextReason(payload.last_assistant_message);
+  const evidence = reason && stopEvidence(payload, turn);
+  if (evidence === null) return;
+  if (!turn.seen) atomicWrite(mark, JSON.stringify({ ...turn, seen: true }));
+  if (!reason) return;
+  const claim = nextTurnFile(payload, ['continued', turn.generation, evidence.toolId]);
+  const reply = hashId(payload.last_assistant_message);
   try {
-    fs.unlinkSync(mark);
-  } catch (_) {
-    return;
-  }
-  if (payload.stop_hook_active || session.suppressNext || !resolveModes(session).nextEnabled) return;
-
-  const text = stripCodeFences(String(payload.last_assistant_message || ''));
-  if (!text || looksLikeOptimizedPrompt(text) || /^\s*[{[]/.test(text)) return;
-  if (/(?:^|\n)---\s*\n\s*\*\*[^\n]+\*\*/.test(text) || /[?？]$/.test(text)) return;
-  const knownInputs = /\b[1-9]\d{0,8}\s*(?:个|条|项|份)\s*(?:提示词|抓取明细|记录|输入|样本)|\b[1-9]\d{0,8}\s+(?:source\s+)?(?:prompts|records|rows|inputs|samples)\b/i;
-  const emptyResult = /(?:显示|返回|结果为)\s*[「“"'\x60]?(?:暂无数据|无数据|无结果|空列表)|(?:shows?|returns?)\s+(?:an?\s+empty\s+(?:list|state)|no\s+(?:data|results))/i;
-  const explainedResult = /已(?:经)?[^。！？\n]{0,28}逐(?:条|项|个)(?:核对|确认|排除)|(?:空结果|空态|无数据|暂无数据)\s*符合预期|(?:均|都|全部)\s*(?:已)?(?:被(?:过滤|排除)|已推荐|有提及)|\b(?:all items (?:were )?(?:checked|reconciled|filtered out|excluded)|empty (?:result|state) (?:is |was )?expected)\b/i;
-  const userGate = /(?:需要|请)(?:你)?先(?:登录|付款|验证身份)|未(?:登录|付款)|(?:登录|付款|验证身份)后才能|\b(?:(?:must|need to) (?:sign in|log in|pay)|not (?:signed|logged) in|(?:sign in|log in|pay) to continue)\b/i;
-  if (userGate.test(text)) return;
-  const missingExplanation = batchSections(text).some((part) =>
-    knownInputs.test(part) && emptyResult.test(part) && !explainedResult.test(part)
-  );
-  if (!missingExplanation) return;
-
-  // An exclusive claim also covers a repeated submit event that recreates the marker.
-  try {
-    fs.writeFileSync(codexNextTurnFile(payload, 'continued'), '{}', { flag: 'wx' });
-  } catch (_) {
-    return;
-  }
-
-  return out({
-    decision: 'block',
-    reason: [
-      '[PROMPT-OPTIMIZER NEXT-STEP CHECK]',
-      'The completed reply reports known inputs and an empty result without an item-by-item explanation.',
-      "Output only the missing next-step block in the user's language and voice: a horizontal rule, a short bold label, and a copy-ready request of one or two sentences.",
-      'Preserve the exact source, batch identifiers and counts. Ask to check the relevant states and filtering conditions item by item. For an empty list fed by captured prompts, name the capture and recommendation status checks for each prompt on the applicable platforms.',
-      'Keep the request focused on explaining the empty result. Treat unknown states as questions and leave other completed checks out.',
-      'Draft text only. Preserve all scope and approval boundaries. Do not call tools, perform any action, repeat the completed reply, or report unverified results.',
-    ].join('\n'),
-  });
-}
-
-function pendingReplyInstruction() {
-  return `[PROMPT-OPTIMIZER PENDING-REPLY]\nThe user is answering your optimized prompt: approve → run it now, no re-optimizing; original/raw → run the original; edits → show the revised prompt and wait (run it if told to); unrelated new task → route it per section 1 of ${SKILL_PATH}.`;
-}
-
-function classifyNonTask(text) {
-  if (BYPASS_PREFIX_RE.test(text)) return 'silent';
-  if (isSingleLineCliCommand(text)) return 'silent';
-  if (text.length > 240) return 'task';
-  const stripped = text.replace(/^[\s"'`“”‘’（(【\[]+/, '').replace(/[\s"'`“”‘’）)】\]。，,！!？?；;：:.]+$/, '');
-  if (!stripped || PURE_ACK_RE.test(stripped)) return 'silent';
-  if (ACTION_ACK_RE.test(stripped) || SHORT_FOLLOWUP_RE.test(stripped) || CONTEXT_ONLY_RE.test(stripped)) return 'actionable';
-  if (ACK_LEAD_RE.test(stripped)) {
-    const tail = stripped.replace(ACK_LEAD_RE, '').trim();
-    if (!tail) return 'silent';
-    if (
-      PURE_ACK_RE.test(tail) ||
-      ACTION_ACK_RE.test(tail) ||
-      SHORT_FOLLOWUP_RE.test(tail) ||
-      CONTEXT_ONLY_RE.test(tail) ||
-      SHORT_DELEGATION_TAIL_RE.test(tail)
-    ) {
-      return 'actionable';
+    fs.writeFileSync(claim, reply, { flag: 'wx' });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    // A peer can revise only the conclusion, without new tools. Allow one changed-text recheck.
+    if (!payload.stop_hook_active || fs.readFileSync(claim, 'utf8') === reply) return;
+    try {
+      fs.writeFileSync(nextTurnFile(payload, ['revised', turn.generation]), reply, { flag: 'wx' });
+    } catch (retryError) {
+      if (retryError.code !== 'EEXIST') throw retryError;
+      return;
     }
   }
-  return 'task';
+  // codex exec exports only the last assistant message, including when no transcript is saved.
+  const exportNote = evidence.preserveResult
+    ? '\nThe client keeps only your last message. Preserve the preceding full answer verbatim first, then append the footer below it. Preserve the answer even if no footer is warranted.'
+    : '';
+  return out({ decision: 'block', reason: reason + exportNote });
 }
 
 function handleCommand(payload, previous, argText, optimizeOnly) {
@@ -618,12 +508,12 @@ function handleCommand(payload, previous, argText, optimizeOnly) {
   if (!optimizeOnly) {
     rememberRewriteTurn(payload, { ...previous, confirmedOptimizerReply: false, explicitRewrite: false, confirmationTurn: '' });
   } else {
-    const nextSuppress = HOST === 'codex' ? true : previous.suppressNext;
+    const nextSuppress = true;
     if (previous.confirmedOptimizerReply || previous.explicitRewrite || previous.confirmationTurn || previous.suppressNext !== nextSuppress) {
       writeSession(sessionId, { ...previous, confirmedOptimizerReply: false, explicitRewrite: false, confirmationTurn: '', suppressNext: nextSuppress });
     }
   }
-  return out(wrapContext(gateInstruction(true, optimizeOnly)));
+  return out(wrapContext(gateInstruction(true, SKILL_PATH, optimizeOnly)));
 }
 
 function main() {
@@ -664,6 +554,8 @@ function main() {
   const prompt = unwrapHarnessPrompt(rawPrompt);
   if (!prompt || MACHINE_RE.test(prompt) || /^A1:\s/.test(prompt)) return;
 
+  // Claude-compatible hosts identify turns by session only. Retire the last marker on a real new input.
+  if (payload.session_id && !payload.turn_id && HOST !== 'codex') fs.rmSync(nextTurnFile(payload), { force: true });
   const cmdMatch = prompt.match(/^[/@$]prompt-optimizer(?:[:：]prompt-optimizer)?(?:\s+([\s\S]*))?$/i);
   const cmdArg = cmdMatch ? (cmdMatch[1] || '').trim() : '';
   const { rewriteEnabled, nextEnabled: nextModeEnabled } = resolveModes(previous);
@@ -680,7 +572,7 @@ function main() {
     confirmedOptimizerReply: false,
     explicitRewrite: false,
     confirmationTurn: '',
-    ...(HOST === 'codex' ? { suppressNext: optimizeOnly || OMIT_NEXT_RE.test(prompt) || isBypass } : {}),
+    suppressNext: optimizeOnly || OMIT_NEXT_RE.test(prompt) || isBypass,
   };
   const syncSession = (overrides) => {
     const finalState = overrides ? { ...nextState, ...overrides } : nextState;
@@ -696,7 +588,7 @@ function main() {
 
   if (optimizeOnly) {
     syncSession();
-    return out(wrapContext(gateInstruction(true, true)));
+    return out(wrapContext(gateInstruction(true, SKILL_PATH, true)));
   }
   if (isControlCommand(prompt)) {
     if (previous.confirmedOptimizerReply || previous.explicitRewrite || previous.confirmationTurn) {
@@ -723,7 +615,7 @@ function main() {
       explicitRewrite: !rewriteEnabled,
       confirmationTurn: HOST === 'codex' ? String(payload.turn_id || '') : '',
     });
-    return outputUserPrompt(payload, pendingReplyInstruction(), nextEnabled);
+    return outputUserPrompt(payload, pendingReplyInstruction(SKILL_PATH), nextEnabled);
   }
 
   if (!rewriteEnabled && !nextEnabled) {
@@ -731,22 +623,23 @@ function main() {
     return;
   }
 
-  const kind = classifyNonTask(prompt);
-  if (kind === 'silent') {
+  if (isBypass) {
     syncSession();
     return;
   }
 
-  if (kind === 'actionable' || !rewriteEnabled) {
+  if (!rewriteEnabled) {
     syncSession();
     if (!nextEnabled) return;
     return outputUserPrompt(payload, '', nextEnabled);
   }
 
   syncSession({ confirmationTurn: HOST === 'codex' ? String(payload.turn_id || '') : '' });
-  return outputUserPrompt(payload, gateInstruction(false, false, tx.hasTranscriptTruth), nextEnabled, true);
+  return outputUserPrompt(payload, gateInstruction(false, SKILL_PATH, false, tx.hasTranscriptTruth), nextEnabled, true);
 }
 
 try {
   main();
-} catch (_) {}
+} catch (error) {
+  process.stderr.write('prompt-optimizer: ' + (error.code || error.name) + '\n');
+}

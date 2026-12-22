@@ -128,7 +128,7 @@ try {
       assert.equal(result.entries.length, 1);
       assert.equal(result.entries[0].display, false);
       assert.match(result.entries[0].content, /Reconcile the preceding reply with the latest user decisions and verified results in the conversation/);
-      assert.match(result.entries[0].content, /If no supported, unfinished action remains within scope, emit no footer/);
+      assert.match(result.entries[0].content, /Even after success or Q&A.*If no action clearly earns its cost, emit no footer/s);
       assert.equal(h.emit('tool_call')?.block, true, 'repair is text-only');
       assert(originalContext.some(message => message.role === 'toolResult'), 'replay includes tool evidence before the reply');
       const context = { messages: [...originalContext, result.entries[0]] };
@@ -189,11 +189,11 @@ try {
     );
     assert(
       section.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
-      section.includes('Before ending your final reply') &&
+      section.includes('until the final hook') &&
       section.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md') &&
-      section.includes('after any closing notes: blank line, `---`, a bold label (put any prerequisite user action in it), blank line') &&
-      section.includes('exactly 1') &&
-      section.includes('otherwise stay silent') &&
+      section.includes('No suggestion yet') &&
+      section.includes('approval question') &&
+      section.includes('Never on rewrite') &&
       Buffer.byteLength(section) <= 900
     );
   }
@@ -276,12 +276,12 @@ try {
     assert(section.includes('NEW USER TURN (follow-up)') && section.includes('prior context does not make a vague follow-up concrete'));
   }
 
-  // 5. Silent paths clear stale sections; actionable follow-ups get NEXT-STEP only; false-positive footer is not treated as pending confirmation.
+  // 5. Silent paths clear stale sections; real short replies get AI routing; false-positive footer is not treated as pending confirmation.
   {
     const h = createHarness();
     h.emit('session_start', {});
     const actionRes = h.runTurn('you decide');
-    assert(actionRes.section && !actionRes.section.includes('[PROMPT-OPTIMIZER ROUTER]') && actionRes.section.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
+    assert(actionRes.section && actionRes.section.includes('[PROMPT-OPTIMIZER ROUTER]') && actionRes.section.includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
     for (const [rawInput, expanded] of [
       ['同意', '同意'],
       ['gracias', 'gracias'],
@@ -299,7 +299,8 @@ try {
         },
       });
       h.emit('before_agent_start', ev);
-      assert.strictEqual(ev.systemPromptOptions.sections.prompt_optimizer, undefined, `Should skip & clear: ${rawInput}`);
+      if (['同意', 'gracias'].includes(rawInput)) assert(ev.systemPromptOptions.sections.prompt_optimizer.includes('[PROMPT-OPTIMIZER ROUTER]'));
+      else assert.strictEqual(ev.systemPromptOptions.sections.prompt_optimizer, undefined, `Should skip & clear: ${rawInput}`);
     }
 
     // Direct expanded bare <skill> without input event also skips, and custom messageType skips.
@@ -325,6 +326,21 @@ try {
     hFooter.emit('session_start', {});
     const footerTurn = hFooter.runTurn('also check login validation');
     assert(footerTurn.section && footerTurn.section.includes('[PROMPT-OPTIMIZER ROUTER]') && !footerTurn.section.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+  }
+
+  {
+    const h = createHarness();
+    h.runTurn('/plan 输入框打字时停一下再搜，别每个字都发请求');
+    const contextMessages = [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '本地通过，云端并发未验证。' }] }];
+    const settle = (pendingMessages, continuing) => h.emit('agent_before_settle', {
+      outcome: 'completed', entries: [], continue: continuing, context: { contextMessages, pendingMessages },
+    });
+    assert.equal(settle(contextMessages, false), undefined);
+    assert.equal(settle([], true), undefined);
+    assert.equal(settle([], false)?.continue, true);
+    assert.equal(settle([], false), undefined);
+    h.emit('agent_settled');
+    assert.equal(h.emit('tool_call'), undefined);
   }
 
   // 6. /skill:name <vague task>, image-only turn, and "raw data analysis" all trigger ROUTER.
@@ -625,16 +641,16 @@ try {
       skillAwareSec.includes('section 1 of /mock/skills/prompt-optimizer/SKILL.md') &&
       skillAwareSec.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md') &&
       skillAwareSec.includes('exactly one blocking gap') &&
-      skillAwareSec.includes('blank line') &&
-      skillAwareSec.includes('prerequisite user action') &&
-      skillAwareSec.includes('latest decisions and verified results') &&
+      skillAwareSec.includes('No suggestion yet') &&
+      skillAwareSec.includes('待回传') &&
+      skillAwareSec.includes('Remaining:') &&
       Buffer.byteLength(skillAwareSec) <= 900,
       'Pi extension injects compact pointer-only router and next-step referencing SKILL.md'
     );
     const piActionOnly = hSkillAware.runTurn('you decide').section;
     assert(
       piActionOnly &&
-      !piActionOnly.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+      piActionOnly.includes('[PROMPT-OPTIMIZER ROUTER]') &&
       piActionOnly.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md'),
       'Pi actionable-only turn propagates custom skillPath to nextStepInstruction'
     );

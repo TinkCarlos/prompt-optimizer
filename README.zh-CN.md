@@ -7,7 +7,7 @@
 - **保真。** 不改变你的意图、范围、数字和约束；缺失的信息只会标出，不会替你编。
 - **有选择。** 情绪发泄、“同意”、“你自己决定”、单步微调、只读版本/状态查验、纯咨询类问答，以及目标/约束/验收本来就清晰的长指令，都会静默跳过；只缺单一阻塞目标、文件或选择时直接用纯文本反问这 **1 题**（`One gap, one question`）；只有实质性且表述含糊的任务才触发改写。
 - **简短。** 只输出一段话加一句确认，不是模板，也不是长篇说明。
-- **接续建议（按需触发）。** 默认静默；仅当完成任务后确实存在明确、高价值的下一步动作，或把明确的线下/外部操作交给你去完成并带结果回来继续时，才结合当前上下文与会话里已载入的历史记忆/规则，在回复末尾按同样的高质量提问优化标准附带 **1 条**最高价值、可直接复制发送的回传或续接提示词（绝不给多条备选列表），不需要时直接不给。需用户先动作（如截图、导出文件）时，先在加粗标签写清粘贴前的操作并空行分段，方便三击一键复制纯提示词。
+- **有价值才建议。** 完成任务、回答问题或做完检查后，如果结果揭示了值得处理的具体风险、未通过的检查或有明显收益的改进机会，只给一条可复制的提示词。没有明确收益时保持静默。
 - **任何语言。** 改写结果、确认语和下一步建议都跟随你使用的语言。
 - **多助手通用。** Skill 本身可用于 Claude Code、Codex、Pi、Cursor、Grok、Antigravity；可选的 Hook 或 Extension 能让它在 Antigravity、Claude Code、Codex 和 Pi 里自动触发。
 
@@ -46,25 +46,35 @@
 
 ### 回复末尾的下一步提示词建议
 
-当 `next` 开启，且模型完成实质性任务后存在明确高价值的后续动作，或明确把一项具体的线下/外部操作（如按清单截图、导出文件、完成手动配置）交给你去执行并带结果回来继续既定流程时，助手会在回复末尾用空行与分隔线（`空行` → `---` → 加粗本地化标签 → `空行` → **1 段**纯文本提示词，绝不给多条选项列表，避免 `---` 紧贴上文被解析为标题）附带 **1 条**最高价值、可直接复制的下一步或回传续接指令；如需用户粘贴前先动手，操作说明写进加粗标签内，确保下方正文可一键单独复制。整条建议严格按第 2 节的提问优化流程（精准领域术语、可判成败验收条件、一手交付证据、按任务需要匹配当前可用的 Skill）依据刚刚完成的工作、交接清单、未收尾的检查或风险，以及会话里已经载入的历史记忆与项目规则生成。
+开启 `next` 时，按当前目标、实际收益、紧迫性、证据和执行成本选一项。先解决会改变结论的缺口，保留必要的关联检查。收尾格式为空行、分隔线 `---`、加粗标签、空行和一段可复制的指令。需要用户先操作时，标签写清前提，正文写明要带回的输入和判定依据。
 
 当上下文明确时，建议会写出执行环境、从入口到结果的实际流程、待验收的功能与关键回归、需要交回的证据或文件，并严守已确认的授权边界（例如仅授权本地修改时保持在本地验证与审查，绝不擅自替用户捏造提交、推送或部署权限），只确认了一项检查时也只写这一项。
 
-Pi 在回合结束前检查明确的验证缺口。回复漏掉下一步时，Pi 最多请求补写一条纯文字建议，不重跑任务。本地测试通过不代表外部集成已验证；只有剩余检查能推进已确认目标时，才建议继续。
+开启自动模式后，每条真实输入都交给当前 AI 结合上下文判断，包括短回复、带任务的 /plan、/goal 和其他技能调用。已确认的改写按确认流程继续。控制事件、机器通知、明确旁路和关闭状态保留原行为。
 
-Codex 的 `Stop` Hook 检查已注入规则的轮次。回复给出非零的源数据条数，却留下未经逐条解释的空结果且缺少建议时，Hook 只请求补写一次建议。已经解释清楚、已有建议或关闭 `next` 的轮次直接结束。
+Codex、Claude Code 和 Antigravity 使用 Stop，Pi 使用 agent_before_settle。主回复只说明有依据的事实，例如用“待验证”“待回传”或“改进点”标注。钩子也会识别未通过的检查和仍存在的问题，随后由模型复核是否值得给一条建议。Antigravity 要求 fullyIdle 为真，Pi 在有待处理消息或继续指令时等待。并行的 Stop 钩子没有固定顺序，其他钩子要求续跑时先完成必要工作，再根据最新结果判断。宿主关闭后无法追加消息。
 
 在长工具链或同一会话多次上下文压缩场景下，Hook 会自动保活该提醒且绝不重复触发改写：Antigravity 会在每次 `CHECKPOINT` 压缩后以及长轮次每 16 步（`PROMPT_OPTIMIZER_NEXT_REFRESH_STEPS`）补发一次 `[PROMPT-OPTIMIZER NEXT-STEP]`；Claude Code 通过 `SessionStart`（`matcher: "compact"`）在压缩后立即恢复；各宿主 Hook 在压缩边界自动清理陈旧的待确认状态，并支持最多 64 MB 分块倒扫长会话日志。
 
-如果当前任务已经完整结束无需再做（宁缺毋滥、绝不为了建议而硬凑），或处于优化确认轮、向你提出开放式澄清追问、因登录/付款受阻、纯闲聊、开关配置回复、极简问答，都会保持完全静默。因为建议本身已经具体可验证，复制发回后会直接执行，不会再次触发改写。
+已解决的历史问题、普通问答、无实质收益的延伸、单纯的限制说明和未经授权的后续阶段都不会自动成为建议。等待确认、登录或付款、已经给过建议、关闭 next 时不再补写。直接粘贴已明确的下一步提示词时，按原意执行。
 
-### 效果到底怎么样
+### 怎么判断改写和收尾是否有用
 
-已完成覆盖 `108` 个独立 Antigravity 历史会话（`2026-11-15` 至 `2026-12-09`）的只读 **108 组离线回放盲测基准**，并配套 `npm test` 全部 5 套自动化 Hook/Extension 测试（`test-hook.js` 42 组、`test-cross-host-hook.js`、`test-codex-stop-hook.js` 5/5、`test-pi-extension.js`、`test-install-t3.js`）。将 `SKILL.md` 体积精简 **50.4%**（`23.1 KB` → `11.4 KB`）后，精简版相对历史实录改写取得 **69.6% 胜率**（`48 胜 / 0 平 / 21 负`，`N = 69`），相对同模型 `23.1 KB` 基线取得 **61.8% 决胜胜率**（`55 胜 / 2 平 / 34 负`，`N = 91`）；微调后在 **28 组同口径回归对照集**中修复了 `8/10` 路由偏差、翻盘了 `7/12`（`58.3%`）原基线落败样本，且 `4/4` 守门样本全胜、格式合规率 `100%`。
+改写时核对目标、约束、可验证的原始证据与反例。收尾时区分“已经回答问题”和“是否仍有值得做的事”。例如检查已完成，但发现一项失败在补充上下文后才通过，优先针对原始条件复验。若问题已解决且没有其他直接收益，保持静默。
+
+用 `scripts/eval-quality.py` 复算本地脱敏评测包。包内需要 `cases.json`、含该文件 SHA-256 的 `locked.sha256`、基线和候选版本的 R/F 规则文件，以及与输入匹配的生成结果和两轮换序盲评回执。R 评改写，F 评建议或静默。缺少生成缓存时，`generate` 会用 Codex CLI 将脱敏题面和指令发送给模型并保存生成结果。`judge` 需要已有生成结果，缺少评审缓存时会把完整题面和两份候选一起交给模型，再保存评审结果。`report` 只使用已有缓存。即使缓存齐全，`judge` 和 `report` 都会写入或覆盖包内的 `<split>-<version>-scores.json`。请勿提交私有评测包。独立验证路由、确认、真实宿主和重复回调，不能用盲评分数代替。历史 F 评分把已完成目标默认判为静默。评估新规则时，另按本轮证据和实际收益核对建议，不直接沿用该分数。
+
+```bash
+python3 scripts/eval-quality.py "$KIT" test v2 report
+```
+
+### 历史评测（不同版本与样本）
+
+已完成覆盖 `108` 个独立 Antigravity 历史会话（`2026-11-15` 至 `2026-12-09`）的只读 **108 组离线回放盲测基准**。将 `SKILL.md` 体积精简 **50.4%**（`23.1 KB` → `11.4 KB`）后，精简版相对历史实录改写取得 **69.6% 胜率**（`48 胜 / 0 平 / 21 负`，`N = 69`），相对同模型 `23.1 KB` 基线取得 **61.8% 决胜胜率**（`55 胜 / 2 平 / 34 负`，`N = 91`）；微调后在 **28 组同口径回归对照集**中修复了 `8/10` 路由偏差、翻盘了 `7/12`（`58.3%`）原基线落败样本，且 `4/4` 守门样本全胜、格式合规率 `100%`。
 
 边界说明：离线纯文本回放不包含历史原图二进制（导致历史带图故障问答在原文锚点上占优），线上实际效果仍受具体任务与模型影响；改写本身刻意保持精炼，不满意随时回复 `按原话` 或以 `raw:` / `原文：` / `直接：` 开头跳过即可。
 
-开销：三端 Hook（`prompt-optimizer-agy.js`、`prompt-optimizer-hook.js`、`prompt-optimizer-pi.js`）均已切为**纯指针注入**，仅指向 `SKILL.md` 对应章节（`next` 开启时常规/续轮约 **`677–790 B`**、显式改写约 **`183–191 B`**、仅收尾提示约 **`347–355 B`**，较早期约 `7 KB` 内联注入降低约 **90%**；`SKILL.md` 本身约 `11.4 KB`，仅在改写或生成收尾提示时按需读取）。`同意`、`好的` 这类纯确认消息由 Hook 在本地直接过滤，不增加任何内容；`继续`、`你自己决定` 这类可执行的跟进指令会在本地跳过改写分流（`next` 关闭时不增加任何内容，`next` 开启时仅附带约 `348 B` 的下一步指针）。
+三个适配器共用 hooks/prompt-optimizer-policy.cjs。升级时先把它复制到对应脚本旁，再更新脚本和结束事件配置。短消息也会收到精简的判断指令。只有需要补充的收尾会请求模型再回复。
 
 ## 安装
 
@@ -88,18 +98,20 @@ Hook 或 Extension 在每条消息之前运行，提示助手应用这个 Skill�
 | 助手 | 自动触发 | 说明 |
 | --- | --- | --- |
 | Antigravity | 支持 | `hooks/prompt-optimizer-agy.js`（`next` 默认 `on`） |
-| T3 Code | 支持 | Claude Code、Codex、Pi 线程自动复用对应宿主 Hook（均已自动解包 T3 的 `<t3_code_instructions>` / `<user_request>` 外壳）；Antigravity 线程需运行 `node scripts/install-t3.js` 写入隔离目录 |
 | Claude Code | 支持 | `hooks/prompt-optimizer-hook.js claude`（`next` 默认 `on`） |
 | Codex | 支持 | `hooks/prompt-optimizer-hook.js codex`（`next` 默认 `on`；如想避免与 Codex 原生输入框建议重复，可执行 `/prompt-optimizer next default off`；需要你信任新 Hook） |
 | Pi | 支持 | `pi install git:github.com/TinkCarlos/prompt-optimizer` 或 `hooks/prompt-optimizer-pi.js`（`next` 默认 `on`） |
-| Cursor | 不支持 | 它的提交前 Hook 不能给模型追加上下文，请手动调用 Skill |
-| Grok | 未测试 | 请手动调用 Skill |
+| Cursor | 全局规则 | 把 hooks/always-on.md 的正文放在始终启用的用户规则中 |
+| Grok | 全局规则 | 将 hooks/always-on.md 合并到 ~/.grok/AGENTS.md |
+| OpenCode | 全局规则 | 在 instructions 中引用 hooks/always-on.md |
+
+其他能载入全局指令的工具也可以用这份规则。按安装位置调整技能路径。仅靠规则时，模型只能在最后可见的回复中判断收尾，无法确认此后新启动的钩子。
 
 **Antigravity**
 
 ```bash
 mkdir -p ~/.gemini/config/hooks
-cp hooks/prompt-optimizer-agy.js ~/.gemini/config/hooks/
+cp hooks/prompt-optimizer-agy.js hooks/prompt-optimizer-policy.cjs ~/.gemini/config/hooks/
 ```
 
 把下面这段合并进 `~/.gemini/config/hooks.json`（保留已有条目，参考 `hooks/hooks.json.example`；在 macOS GUI 应用中启动时，如默认 PATH 不含 `node` 或不展开 `~`，请把 `node` 和 `~` 替换为绝对路径，例如 `/opt/homebrew/bin/node` 和 `/Users/<你的用户名>`）：
@@ -108,6 +120,9 @@ cp hooks/prompt-optimizer-agy.js ~/.gemini/config/hooks/
 "prompt-optimizer": {
   "PreInvocation": [
     { "type": "command", "command": "/opt/homebrew/bin/node /Users/<你的用户名>/.gemini/config/hooks/prompt-optimizer-agy.js prompt", "timeout": 5 }
+  ],
+  "Stop": [
+    { "type": "command", "command": "/opt/homebrew/bin/node /Users/<你的用户名>/.gemini/config/hooks/prompt-optimizer-agy.js stop", "timeout": 5 }
   ]
 }
 ```
@@ -116,16 +131,16 @@ cp hooks/prompt-optimizer-agy.js ~/.gemini/config/hooks/
 
 ```bash
 mkdir -p ~/.agents/hooks
-cp hooks/prompt-optimizer-hook.js ~/.agents/hooks/
+cp hooks/prompt-optimizer-hook.js hooks/prompt-optimizer-policy.cjs ~/.agents/hooks/
 ```
 
-把 `hooks/claude-settings.example.json` 合并进 `~/.claude/settings.json`（同时注册 `UserPromptSubmit` 与 `SessionStart` `matcher: "compact"`，保证上下文压缩后继续给出下一步提示词）。Claude Code 可能会要求你确认新 Hook，可打开 `/hooks` 查看。
+把 `hooks/claude-settings.example.json` 合并进 `~/.claude/settings.json`（同时注册 Stop、`UserPromptSubmit` 与 `SessionStart` `matcher: "compact"`，保证上下文压缩后继续给出下一步提示词）。Claude Code 可能会要求你确认新 Hook，可打开 `/hooks` 查看。
 
 **Codex**
 
 ```bash
 mkdir -p ~/.agents/hooks
-cp hooks/prompt-optimizer-hook.js ~/.agents/hooks/
+cp hooks/prompt-optimizer-hook.js hooks/prompt-optimizer-policy.cjs ~/.agents/hooks/
 ```
 
 把 `hooks/codex-hooks.example.json` 合并进 `~/.codex/hooks.json`，并确认已开启 Hook（`~/.codex/config.toml` 的 `[features]` 下有 `hooks = true`）。**Codex 在你信任之前不会运行新 Hook**：在 Codex 里打开 `/hooks`，批准 `prompt-optimizer-hook.js`，然后新开一个会话。
@@ -140,28 +155,15 @@ cp hooks/prompt-optimizer-hook.js ~/.agents/hooks/
 pi install git:github.com/TinkCarlos/prompt-optimizer
 ```
 
-如果你已经把 `SKILL.md` 复制到了 `~/.agents/skills/prompt-optimizer/` 或 `~/.pi/agent/skills/prompt-optimizer/`，只需复制单个扩展文件，避免重名 Skill 警告：
+如果你已经把 `SKILL.md` 复制到了 `~/.agents/skills/prompt-optimizer/` 或 `~/.pi/agent/skills/prompt-optimizer/`，复制扩展和共享策略文件，避免重名 Skill 警告：
 
 ```bash
 mkdir -p ~/.pi/agent/extensions
+cp hooks/prompt-optimizer-policy.cjs ~/.pi/agent/extensions/
 cp hooks/prompt-optimizer-pi.js ~/.pi/agent/extensions/prompt-optimizer.js
 ```
 
 在运行中的 Pi 会话输入 `/reload`，或新开会话即可生效。
-
-**T3 Code**
-
-T3 Code 按线程所选的 Provider 加载对应配置：
-
-- **Claude Code / Codex / Pi** 线程自动继承本机宿主 Hook 与 Skill；三端 Hook 已自动解包 T3 Code 的 `<t3_code_instructions>` / `<user_request>` / `<runtime_info>` 外壳，`/prompt-optimizer off|status`、`raw:` 和本地过滤均可正常工作。
-- **Antigravity** 线程使用独立的 `~/.t3/userdata/providers/antigravity/<id>/config/` 目录（默认只软链 `skills`，不挂载 `hooks.json`）。运行内置安装脚本即可一键把 `prompt-optimizer` 合并写入 T3 Antigravity 的 `hooks.json`（保留 `lmemory` 等其他已有条目）：
-
-```bash
-node scripts/install-t3.js --dry-run
-node scripts/install-t3.js
-```
-
-如需仅移除 T3 Antigravity 里的 `prompt-optimizer` 条目，运行 `node scripts/install-t3.js --uninstall`。
 
 怎样确认已生效：发一句含糊的任务，比如 `帮我做个PPT介绍新产品`。Hook 第一次运行时会创建 `~/.agents/hooks-state/prompt-optimizer/`（Antigravity 是 `~/.gemini/config/hooks/state/prompt-optimizer/`；Pi 的会话开关记在当前会话树中，`default-mode.txt` 记在 `~/.agents/hooks-state/prompt-optimizer/`）。注意：像“审查某某功能有没有问题”这种本来就清晰的请求，Hook/扩展虽然在运行，模型也会静默跳过，所以不要用它来验证。
 
@@ -176,7 +178,7 @@ node scripts/install-t3.js
 
 ## 语言支持
 
-Skill 和改写支持任何语言。Hook 会在本地跳过改写分流而不额外调用模型判断：纯确认类短语识别英语、中文、西班牙语、法语、德语、日语、韩语、俄语（不增加任何内容）；“继续”“你自己决定”“go ahead”这类简短续接与授权短语识别英语和中文（跳过改写分流，`next` 开启时仅附带简短的下一步建议指令）。其他语言或其他说法会交给模型自己判断改写还是跳过，跳过时同样是静默的，区别只是多带一点上下文。确认轮次的识别与语言无关：由一个标题紧接一段引用提问再跟一句确认语构成的短回复就算作优化后的提问。
+模型按用户语言判断和输出。确认轮通过标题、引用段和确认语识别。
 
 ## 配置
 
@@ -190,12 +192,11 @@ Skill 和改写支持任何语言。Hook 会在本地跳过改写分流而不额
 ## 测试
 
 ```bash
-npm test                                  # 全部 5 套 Hook 与 Extension 测试
+npm test                                  # 全部 4 套 Hook 与 Extension 测试
 node tests/test-hook.js                   # Antigravity Hook
 node tests/test-cross-host-hook.js        # Claude Code 和 Codex Hook
 node --test tests/test-codex-stop-hook.js # Codex Stop 守卫
 node tests/test-pi-extension.js           # Pi Extension
-node tests/test-install-t3.js             # T3 Code 安装器
 ```
 
 `SKILL.md` 的行为级回归评测样例见 `tests/eval-cases.json`。

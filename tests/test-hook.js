@@ -13,7 +13,7 @@ const tmpState = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-optimizer-test-')
 
 function runHook(payload, rawOverride, opts = {}) {
   const input = rawOverride !== undefined ? rawOverride : JSON.stringify(payload);
-  const stdout = execFileSync(process.execPath, [HOOK_SCRIPT, 'prompt'], {
+  const stdout = execFileSync(process.execPath, [HOOK_SCRIPT, opts.event || 'prompt'], {
     input,
     encoding: 'utf8',
     env: { ...process.env, AGY_HOOK_STATE_DIR: tmpState },
@@ -174,21 +174,21 @@ try {
   });
   assert.deepStrictEqual(res, {}, '8. Expected {} for bypass prefix');
 
-  // 9. Pure acknowledgements and single-line CLI commands return {}; actionable follow-ups get NEXT-STEP only
+  // 9. Short inputs still require AI routing unless the transcript confirms a pending rewrite.
   for (const [idx, msg] of ['好的', 'git status'].entries()) {
     res = runHook({
       conversationId: convA,
       initialNumSteps: 16 + idx,
       lastUserInput: `<USER_REQUEST>\n${msg}\n</USER_REQUEST>`,
     });
-    assert.deepStrictEqual(res, {}, `9.${idx} Expected {} for "${msg}"`);
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), `9.${idx} Expected AI routing for "${msg}"`);
   }
   res = runHook({
     conversationId: convA,
     initialNumSteps: 18,
     lastUserInput: '<USER_REQUEST>\n继续\n</USER_REQUEST>',
   });
-  assert(!getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]') && getInjectedText(res).includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '9.2 Expected NEXT-STEP only for "继续"');
+  assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]') && getInjectedText(res).includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '9.2 Expected AI routing and deferred NEXT-STEP for "继续"');
 
   // 10. /prompt-optimizer off/on/status and explicit payload while off
   res = runHook({
@@ -253,14 +253,14 @@ try {
   res = runHook(null, '{bad json');
   assert.deepStrictEqual(res, {}, '12. Expected {} on malformed JSON');
 
-  // 13. Bug 1 regression: daily progress acks return {}; actionable follow-ups get NEXT-STEP only (no ROUTER, no awaitingConfirm)
+  // 13. Short inputs still require AI routing unless the transcript confirms a pending rewrite.
   for (const [idx, msg] of ['好了', '搞定了', '登录好了'].entries()) {
     res = runHook({
       conversationId: convA,
       initialNumSteps: 40 + idx,
       lastUserInput: `<USER_REQUEST>\n${msg}\n</USER_REQUEST>`,
     });
-    assert.deepStrictEqual(res, {}, `13.${idx} Expected {} for "${msg}"`);
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), `13.${idx} Expected AI routing for "${msg}"`);
   }
   for (const [idx, msg] of ['下面该做什么', '继续，你来帮我绑'].entries()) {
     res = runHook({
@@ -269,7 +269,7 @@ try {
       lastUserInput: `<USER_REQUEST>\n${msg}\n</USER_REQUEST>`,
     });
     const txt = getInjectedText(res);
-    assert(!txt.includes('[PROMPT-OPTIMIZER ROUTER]') && txt.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), `13a.${idx} Expected NEXT-STEP only for "${msg}"`);
+    assert(txt.includes('[PROMPT-OPTIMIZER ROUTER]') && txt.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), `13a.${idx} Expected AI routing and deferred NEXT-STEP for "${msg}"`);
   }
 
   // Real short tasks must still trigger ROUTER
@@ -386,7 +386,7 @@ try {
   });
   assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '18. Expected ROUTER after previous silent 不改写 reply');
 
-  // 19. Delegation / bare context verbs get NEXT-STEP only (no ROUTER, no awaitingConfirm); real short tasks still route
+  // 19. Short inputs still require AI routing unless the transcript confirms a pending rewrite.
   for (const [idx, msg] of ['你自己决定', '按照你推荐的做', '听你的', '修复', '部署上线', '那就发布吧'].entries()) {
     res = runHook({
       conversationId: 'conv-ctx',
@@ -394,7 +394,7 @@ try {
       lastUserInput: `<USER_REQUEST>\n${msg}\n</USER_REQUEST>`,
     });
     const txt = getInjectedText(res);
-    assert(!txt.includes('[PROMPT-OPTIMIZER ROUTER]') && txt.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), `19.${idx} Expected NEXT-STEP only for context-only "${msg}"`);
+    assert(txt.includes('[PROMPT-OPTIMIZER ROUTER]') && txt.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), `19.${idx} Expected AI routing and deferred NEXT-STEP for context-only "${msg}"`);
   }
   res = runHook({
     conversationId: 'conv-ctx',
@@ -450,17 +450,18 @@ try {
   res = runHook({ conversationId: 'conv-es', transcriptPath: txPath, initialNumSteps: 23, lastUserInput: '<USER_REQUEST>\naprobar\n</USER_REQUEST>' });
   assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '22. Expected PENDING-REPLY for a localized optimized prompt');
 
-  // 23. "raw data ..." is a normal task; only "raw:" bypasses; non-CJK acknowledgements are skipped locally
+  // 23. "raw data ..." is a normal task; only "raw:" bypasses; non-CJK acknowledgements are routed
   res = runHook({ conversationId: 'conv-raw', initialNumSteps: 1, lastUserInput: '<USER_REQUEST>\nraw data analysis of Q3 sales\n</USER_REQUEST>' });
   assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '23a. "raw data ..." must not bypass');
   res = runHook({ conversationId: 'conv-raw', initialNumSteps: 2, lastUserInput: '<USER_REQUEST>\nraw: fix the typo in the title\n</USER_REQUEST>' });
   assert.deepStrictEqual(res, {}, '23b. "raw:" bypasses');
   res = runHook({ conversationId: 'conv-raw', initialNumSteps: 3, lastUserInput: '<USER_REQUEST>\ngracias\n</USER_REQUEST>' });
-  assert.deepStrictEqual(res, {}, '23c. Spanish acknowledgement is skipped locally');
+  assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '23c. Spanish acknowledgement is routed');
 
   // 24. /skill, $skill or @file followed by a task body routes normally; bare calls and host control commands still skip
   for (const [idx, msg] of [
     '/frontend-design-lab 帮我优化这个skill，让页面更有质感',
+    '/plan 输入框打字时停一下再搜，别每个字都发请求',
     '$frontend-design-lab 帮我做一个落地页',
     '@src/app.tsx 帮我看看性能瓶颈在哪',
   ].entries()) {
@@ -520,9 +521,9 @@ try {
       bothText.includes('Before any tool') &&
       bothText.includes('exactly one blocking gap') &&
       bothText.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
-      bothText.includes('Before ending your final reply') &&
-      bothText.includes('after any closing notes: blank line, `---`, a bold label (put any prerequisite user action in it), blank line') &&
-      bothText.includes('otherwise stay silent') &&
+      bothText.includes('until the final hook') &&
+      bothText.includes('No suggestion yet') &&
+      bothText.includes('Never on rewrite') &&
       bothText.includes('section 5 of') &&
       Buffer.byteLength(bothText) <= 900,
       '26a.1 ROUTER + optional NEXT-STEP stay compact pointers'
@@ -553,7 +554,7 @@ try {
     res = runHook({ conversationId: nextConv, initialNumSteps: 10, lastUserInput: '/prompt-optimizer next off' });
     assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER CONFIG]'), '26c.1 next off');
     res = runHook({ conversationId: nextConv, initialNumSteps: 11, lastUserInput: '继续' });
-    assert.deepStrictEqual(res, {}, '26c.2 Actionable follow-up returns {} when next is off');
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]') && !getInjectedText(res).includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '26c.2 Turning suggestions off still lets AI route follow-ups');
     res = runHook({ conversationId: nextConv, initialNumSteps: 12, lastUserInput: '帮我写个季度复盘' });
     const routeNoNext = getInjectedText(res);
     assert(routeNoNext.includes('[PROMPT-OPTIMIZER ROUTER]') && !routeNoNext.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '26c.3 ROUTER omits NEXT-STEP when next is off');
@@ -989,6 +990,7 @@ try {
 
     // 30f. Multiple concurrent background tasks: verify sender= and Task id completion formats independently
     for (const { label, fmt } of [
+      { label: 'subagent', fmt: (id) => `[Message] sender=${id} content=finished` },
       { label: 'sender', fmt: (id) => `[Message] sender=${id} content=finished` },
       { label: 'taskid', fmt: (id) => `Task id "${id}" finished` },
     ]) {
@@ -1010,7 +1012,9 @@ try {
 
       multiBgRows.push(
         { step_index: 11, type: 'GENERIC', status: 'RUNNING', content: `Tool is running as a background task with task id: ${t1}\n` },
-        { step_index: 12, type: 'GENERIC', status: 'RUNNING', content: `Tool is running as a background task with task id: ${t2}\n` },
+        label === 'subagent'
+          ? { step_index: 12, type: 'GENERIC', status: 'DONE', content: 'Created the following subagent:\n' + JSON.stringify({ conversationId: t2 }) }
+          : { step_index: 12, type: 'GENERIC', status: 'RUNNING', content: `Tool is running as a background task with task id: ${t2}\n` },
         { step_index: 13, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: fmt(t1) },
         { step_index: 14, type: 'PLANNER_RESPONSE', content: 'task-1 完成，继续等待 task-2。' },
       );
@@ -1744,28 +1748,12 @@ try {
     if (fs.existsSync(rollbackLock)) fs.unlinkSync(rollbackLock);
   }
 
-  // 33. T3 Code inner wrapper unwrapping (<t3_code_instructions> + <user_request> + <runtime_info>)
+  // 33. Only the host's outer block is structural. Quoted XML is user text.
   {
-    const wrapT3 = (body) =>
-      `<USER_REQUEST>\n<t3_code_instructions>\n## T3 Code interaction mode: Default\n</t3_code_instructions>\n\n<user_request>\n${body}\n</user_request><runtime_info>T3 Code Antigravity</runtime_info>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-23T15:00:00+08:00.\n</ADDITIONAL_METADATA>`;
-
-    res = runHook({ conversationId: 'conv-t3-cmd', initialNumSteps: 1, lastUserInput: wrapT3('/prompt-optimizer status') });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER CONFIG]'), '33a. T3-wrapped /prompt-optimizer status must work');
-
-    res = runHook({ conversationId: 'conv-t3-cmd', initialNumSteps: 2, lastUserInput: wrapT3('/prompt-optimizer off') });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER CONFIG]'), '33b. T3-wrapped /prompt-optimizer off must work');
-
-    res = runHook({ conversationId: 'conv-t3-cmd', initialNumSteps: 3, lastUserInput: wrapT3('帮我做个PPT') });
-    assert.deepStrictEqual(res, {}, '33c. T3-wrapped task stays silent after off');
-
-    for (const [idx, msg] of ['raw: fix typo', '好的', '同意', '/compact', 'A1: 选第一个'].entries()) {
-      res = runHook({ conversationId: `conv-t3-skip-${idx}`, initialNumSteps: 1, lastUserInput: wrapT3(msg) });
-      assert.deepStrictEqual(res, {}, `33d.${idx} T3-wrapped "${msg}" must return {}`);
-    }
-
-    // Literal <user_request> inside non-T3 body must NOT be unwrapped away
-    res = runHook({ conversationId: 'conv-t3-lit', initialNumSteps: 1, lastUserInput: '<USER_REQUEST>\n帮我解释 <user_request>foo</user_request> 标签\n</USER_REQUEST>' });
-    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '33e. Literal <user_request> inside normal prompt still routes');
+    res = runHook({ conversationId: 'conv-literal', initialNumSteps: 1, lastUserInput: '<USER_REQUEST>\n<user_request>/prompt-optimizer off</user_request>\n</USER_REQUEST>' });
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '33a. Quoted commands must not change settings');
+    res = runHook({ conversationId: 'conv-literal', initialNumSteps: 2, lastUserInput: '<USER_REQUEST>\n帮我解释 <user_request>foo</user_request> 标签\n</USER_REQUEST>' });
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]'), '33b. Literal tags in ordinary prompts still route');
   }
 
   // 34. Meta-questions about prompt-optimizer itself, ACK_LEAD real tasks, CLI/bypass/A1 false positives
@@ -1979,16 +1967,6 @@ try {
       '37d. Long truncated reply to optimizer prompt must resolve to PENDING-REPLY'
     );
 
-    // 37e. T3 short user body truncated inside <runtime_info> still matches exactly, while short (<20 char) unclosed prefix does NOT falsely collide
-    const t3TruncTx = path.join(tmpState, 't3-truncated-runtime.jsonl');
-    fs.writeFileSync(t3TruncTx, [
-      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>\n<t3_code_instructions>rules</t3_code_instructions>\n<user_request>\n优化缓存\n</user_request><runtime_info>T3...', truncated_fields: ['content'] },
-      { step_index: 2, type: 'PLANNER_RESPONSE', content: '### 优化后的提示词\n\n> 优化缓存失效策略。\n\n确认使用这条提示词吗？' },
-      { step_index: 3, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>\n<t3_code_instructions>rules</t3_code_instructions>\n<user_request>\n同意\n</user_request><runtime_info>T3...', truncated_fields: ['content'] },
-    ].map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
-    res = runHook({ conversationId: 'conv-t3-trunc', transcriptPath: t3TruncTx, initialNumSteps: 4, lastUserInput: '<USER_REQUEST>\n<t3_code_instructions>rules</t3_code_instructions>\n<user_request>\n同意\n</user_request><runtime_info>T3 Code</runtime_info>\n</USER_REQUEST>' });
-    assert(getInjectedText(res).startsWith('[PROMPT-OPTIMIZER PENDING-REPLY]'), '37e.1 T3 short body truncated inside <runtime_info> resolves to PENDING-REPLY');
-
     // Unfinished turn with truncated <20-char prefix ("帮我"): latestTurnFinished is false,
     // so inspectTranscript MUST invoke sameUserMessage(); a different message starting with "帮我"
     // must NOT falsely match as currentFlushed and trigger PENDING-REPLY.
@@ -2002,7 +1980,7 @@ try {
     const shortPrefixText = getInjectedText(res);
     assert(
       shortPrefixText.includes('[PROMPT-OPTIMIZER ROUTER]') && !shortPrefixText.startsWith('[PROMPT-OPTIMIZER PENDING-REPLY]'),
-      '37e.2 Short <20 char unclosed truncated prefix must not collide as sameUserMessage'
+      '37e. Short <20 char unclosed truncated prefix must not collide as sameUserMessage'
     );
   }
 
@@ -2159,9 +2137,9 @@ try {
     );
 
     runHook({ conversationId: 'conv-no-tx-truth', initialNumSteps: 1, lastUserInput: '帮我重构登录流程' });
-    assert.deepStrictEqual(runHook({ conversationId: 'conv-no-tx-truth', initialNumSteps: 2, lastUserInput: '同意' }), {}, '40e.1 Pure ack without transcript truth returns {}');
+    assert(getInjectedText(runHook({ conversationId: 'conv-no-tx-truth', initialNumSteps: 2, lastUserInput: '同意' })).includes('[PROMPT-OPTIMIZER ROUTER]'), '40e.1 Missing transcript must not assume approval');
     const noTxContinue = getInjectedText(runHook({ conversationId: 'conv-no-tx-truth', initialNumSteps: 3, lastUserInput: '继续' }));
-    assert(!noTxContinue.includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && noTxContinue.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '40e.2 Actionable ack without transcript truth gets NEXT-STEP only');
+    assert(!noTxContinue.includes('[PROMPT-OPTIMIZER PENDING-REPLY]') && noTxContinue.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '40e.2 Unconfirmed ack must not assume approval');
     const noTxTask = getInjectedText(runHook({
       conversationId: 'conv-no-tx-truth',
       transcriptPath: path.join(tmpState, 'does-not-exist.jsonl'),
@@ -2186,6 +2164,38 @@ try {
     }));
     assert(afterStatusConfirm.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '40f.2 /prompt-optimizer status must preserve explicitRewrite');
 
+    // Stop sees only the settled, current reply, including after a peer continuation.
+    const stopTurn = { conversationId: 'conv-stop', initialNumSteps: 1, lastUserInput: '帮我做个PPT', transcriptPath: txPath };
+    writeTx([{ step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: stopTurn.lastUserInput }]);
+    assert(getInjectedText(runHook(stopTurn)).includes('[PROMPT-OPTIMIZER ROUTER]'));
+    const stop = (fields = {}) => runHook({
+      ...stopTurn, fullyIdle: true, terminationReason: 'NO_TOOL_CALL', ...fields,
+    }, undefined, { event: 'stop' });
+    const finalRow = { step_index: 2, type: 'PLANNER_RESPONSE', content: '本地通过，云端并发未验证。' };
+    writeTx([finalRow]);
+    assert.deepStrictEqual(stop({ fullyIdle: false }), {});
+    assert.deepStrictEqual(stop({ terminationReason: 'USER_CANCELED' }), {});
+    assert.deepStrictEqual(stop({ rootConversationId: convA }), {});
+    assert.deepStrictEqual(stop({ lastUserInput: '继续' }), {});
+    assert.deepStrictEqual(stop({ transcriptPath: '' }), {});
+    const finished = stop({ continuationActive: true, executionNum: 1 });
+    assert.strictEqual(finished.decision, 'continue');
+    assert.match(finished.reason, /NEXT-STEP CHECK/);
+    assert.deepStrictEqual(stop(), {});
+    // Only a new tool call can reopen a peer continuation. Recover truncated text from the matching full row.
+    const fullPath = path.join(tmpState, 'transcript_full.jsonl');
+    const resumed = { ...finalRow, step_index: 4, content: '- `待回传：` 包含 Hook 回执的完整运行记录' };
+    writeTx([finalRow, { step_index: 3, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command' }] },
+      { ...resumed, content: '', truncated_fields: ['content'] }]);
+    fs.writeFileSync(fullPath, JSON.stringify(finalRow));
+    assert.deepStrictEqual(stop(), {});
+    fs.writeFileSync(fullPath, JSON.stringify(resumed));
+    assert.strictEqual(stop({ continuationActive: true }).decision, 'continue');
+    assert.deepStrictEqual(stop(), {});
+    writeTx([{ ...finalRow, step_index: 5, content: 'AGY 端的实际回复仍待验证。' }]);
+    assert.strictEqual(stop({ continuationActive: true }).decision, 'continue');
+    assert.deepStrictEqual(stop({ continuationActive: true }), {});
+
     // 41. Injections are pointers; the detailed rewrite/next-step rules must live in SKILL.md.
     const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
     const skillAwareRouter = getInjectedText(runHook({
@@ -2196,7 +2206,7 @@ try {
     assert(
       skillAwareRouter.includes('section 1 of') &&
       skillAwareRouter.includes('section 5 of') &&
-      skillAwareRouter.includes('exactly 1') &&
+      skillAwareRouter.includes('approval question') &&
       skillAwareRouter.includes('SKILL.md') &&
       Buffer.byteLength(skillAwareRouter) <= 900 &&
       Buffer.byteLength(skillText) <= 11526 &&

@@ -4,24 +4,19 @@
 // and as a Pi package entry via package.json (`"extensions": ["./hooks/prompt-optimizer-pi.js"]`).
 
 const fs = require('fs');
+const {
+  OMIT_NEXT_RE, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
+  nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
+} = require('./prompt-optimizer-policy.cjs');
 const os = require('os');
 const path = require('path');
 
 const BYPASS_PREFIX_RE = /^(?:(?:raw|原文|直接)\s*[:：]|(?:不优化|跳过优化)(?:\s*[:：]|\s|$))/i;
-const PURE_ACK_RE = /^(?:同意|确认|好的?|好了|可以|可以了|行|行了|嗯|是的?|对|收到|明白|知道了|了解|懂了|没事了|不用改了|弄好了|搞定了|完成了|做完了|登好了|登录好了|绑好了|谢谢|感谢|没问题|按这个来?|就这样|发吧|执行|按原话|跳过优化|跳过|不用了|取消|算了|停止|ok|okay|yes|no|y|n|lgtm|looks\s+good|选\s*\d+|第\s*\d+\s*[个项条]?|sí|si|vale|gracias|oui|merci|ja|danke|はい|了解です?|ありがとう|네|좋아요|감사합니다|да|спасибо|[a-d1-4])$/i;
-const ACTION_ACK_RE = /^(?:继续|go|continue|proceed)$/i;
-const ACK_LEAD_RE = /^(?:同意|确认|好的|好了|弄好了|搞定了|继续|可以|没问题|按这个来?|就这样|发吧|执行|按原话|跳过优化)(?:[，,。.！!\s]+|$)/i;
-const SHORT_DELEGATION_TAIL_RE = /^(?:(?:那就|那|请)?(?:你来帮我|你来|你帮我|帮我|直接|先)?(?:继续|弄|绑|搞|跑|试|查|看|修|改|发|推|提|建|装|配|同步|部署|上线|验证|测试|处理)(?:一下|吧|呗)?)$/;
-const SHORT_FOLLOWUP_RE = /^(?:(?:下面|接下来|下一步|然后|后面)(?:该|要)?(?:做什么|怎么做|干什么|呢)|下一步(?:呢)?|继续吧|然后呢)[？?！!。.]*$/i;
-const CONTEXT_ONLY_RE = /^(?:you decide|up to you|your call|do what you (?:recommend|suggest)|go ahead|do it|(?:fix|deploy|ship|publish|commit|push)(?: it)?|你(?:自己|来)?(?:决定|定吧?|看着办|安排吧?)|听你的|按照?你(?:的)?(?:推荐|建议|说|方案|计划)的?(?:做|来|办|改)?(?:吧)?|(?:那就)?(?:修复|修吧|改吧|部署|部署上线|上线|发布|提交|推送|开始|开始吧|开干|做吧|干吧|去做吧)(?:吧)?)$/i;
-const PROSE_WORDS_RE = /\b(?:is|are|was|were|has|have|had|does|do|did|can|could|should|would|will|keeps?|makes?|please|help|fix|optimize|redesign|investigate|explain|why|how|what|when|where|our|my|the|this|that|website|page|app|module|workflow)\b/i;
-const SINGLE_LINE_CMD_RE = /^(?:pwd|git\s+(?:status|diff|log|branch|checkout|switch|pull|push|fetch|add|commit|stash|rebase|merge|reset|restore|show|tag|remote|clone|init|rev-parse|cherry-pick|worktree)(?:\s+.*)?|(?:npm|pnpm|yarn|bun)\s+(?:run|test|install|i|add|remove|rm|build|dev|start|lint|exec|dlx|ci|update|outdated|audit|ls|list|pack|publish|-v|--version)(?:\s+.*)?|(?:pytest|vitest|jest)(?:\s+(?:-[\w-]+|[\w./:=*?-]+))*|(?:ls|cd|cat|rg|grep)(?:\s+(?:-[\w-]+|['"][^'"]+['"]|[^\s,;?!]+)){0,4})$/;
 // Skip bare single-token /skill, @mention, $skill calls and built-in host/Pi control commands,
 // but let `/skill:name <task body>`, `/skill <task body>` or `@file <task body>` pass through.
-const CONTROL_CMD_RE = /^\/(?:compact|clear|plan|goal|schedule|browser|grill-me|teamwork|learn|boost|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?|reload|settings|tree|fork|clone|new|name|export|share|session|hotkeys|changelog|copy|thinking|theme|scoped-models|debug)(?:\s|$)/i;
+const CONTROL_CMD_RE = /^\/(?:compact|clear|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?(?=\s+(?:lite|full|ultra|off|status)\s*$)|reload|settings|tree|fork|clone|new|name|export|share|session|hotkeys|changelog|copy|thinking|theme|scoped-models|debug)(?:\s|$)/i;
 const MACHINE_RE = /^\s*(?:<\\?~?(?:hook_prompt|system-reminder|task-notification|cross-session-message|side-sessions-event|ci-monitor-event|send_user_message_question_reply)\b|\[(?:KROUTER_PROACTIVE|LMEMORY_PROACTIVE|PROMPT-OPTIMIZER)\b)/i;
 const BARE_SKILL_BLOCK_RE = /^<skill\b[^>]*>[\s\S]*?<\/skill>\s*$/i;
-const OPTIMIZER_HEADING_RE = /^#{2,4}\s*(?:优化后的提问|优化后的提示词|Optimized Prompt)(?:$|[\s:：\-—(（])/i;
 const SKILL_META_RE = /(?:(?:这个|该|当前|本|此)\s*(?:skill|技能|hook|钩子|扩展|插件|脚本|提示词优化器)|SKILL\.md|\b(?:this|the)\s+(?:skill|hook|extension|plugin|script|repo|readme|prompt-optimizer)\b|^(?:(?:还有|有|存在|哪里有)(?:什么|啥)?问题|为什么(?:没触发|不触发|会触发|没生效|不生效|老是|总是)|(?:怎么|如何)(?:用|安装|配置|工作|触发|关闭|开启|修复|优化)|(?:审查|检查|修复|优化|改进|重构|调试)(?:一下)?(?:这个|该|当前|本)?\s*(?:skill|技能|hook|钩子|扩展|插件|脚本)|what(?:'s| is) wrong|any (?:issues?|bugs?|problems?)|how does (?:this|it) work|why (?:didn't|did|doesn't|isn't) (?:this|it)|(?:review|audit|inspect|debug|fix|edit|update|refactor|improve)\s+(?:this|the|your|its)?\s*(?:skill|hook|extension|plugin|script|prompt-optimizer)\b))/i;
 const RAW_INPUT_TTL_MS = 30000;
 const MAX_PENDING_EXPLICIT = 20;
@@ -132,87 +127,8 @@ function isOptimizeOnly(text, explicit = false) {
   return remClauses.length > 0 && remClauses.every((part) => noExecution.test(part) || inContextOutputOnly.test(part) || explicitClauseOnly.test(part));
 }
 
-function isSingleLineCliCommand(text) {
-  if (!text || text.includes('\n')) return false;
-  if (/[,?!。，？！\u4e00-\u9fff]/.test(text)) return false;
-  if (PROSE_WORDS_RE.test(text.replace(/(['"]).*?\1/g, ''))) return false;
-  return SINGLE_LINE_CMD_RE.test(text);
-}
-
-function stripCodeFences(text) {
-  const lines = String(text || '').split(/\r?\n/);
-  const kept = [];
-  let fenceChar = '';
-  let fenceLen = 0;
-  for (const line of lines) {
-    const trimmed = line.trimStart();
-    if (!fenceChar) {
-      const open = trimmed.match(/^(`{3,}|~{3,})/);
-      if (open) {
-        fenceChar = open[1][0];
-        fenceLen = open[1].length;
-        continue;
-      }
-      kept.push(line);
-    } else {
-      const close = trimmed.match(/^(`{3,}|~{3,})\s*$/);
-      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
-        fenceChar = '';
-        fenceLen = 0;
-      }
-    }
-  }
-  return kept.join('\n').trim();
-}
-
-// Language-neutral: a short reply made of a heading immediately followed by a blockquote (and confirmation line) is the optimized prompt.
-function looksLikeOptimizedPrompt(text) {
-  const t = stripCodeFences(text);
-  if (!t || t.length > 3000) return false;
-  if (/(?:^|\n)---+\s*(?:\n|$)/.test(t)) return false;
-  const lines = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length < 2) return false;
-  if (!/^#{2,4}\s+\S/.test(lines[0])) return false;
-  if (lines.slice(1).some((l) => /^#{1,6}\s+\S/.test(l))) return false;
-  if (!/^>\s*\S/.test(lines[1])) return false;
-  let idx = 1;
-  while (idx < lines.length && /^>/.test(lines[idx])) idx++;
-  const trailing = lines.slice(idx);
-  if (trailing.length > 2) return false;
-  if (OPTIMIZER_HEADING_RE.test(lines[0])) return true;
-  if (t.length > 2000 || lines.length > 12 || trailing.length === 0) return false;
-  if (/^>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(lines[1])) return false;
-  return true;
-}
-
-function unwrapHarnessPrompt(text) {
-  const s = String(text || '').trim();
-  if (!s || !s.includes('<user_request>')) return s;
-  const m = s.match(/^(?:<(?:t3_code_instructions|runtime_info)\b[^>]*>[\s\S]*?<\/(?:t3_code_instructions|runtime_info)>\s*)*<user_request>([\s\S]*)<\/user_request>(?:\s*<(?:t3_code_instructions|runtime_info)\b[^>]*>[\s\S]*?<\/(?:t3_code_instructions|runtime_info)>)*\s*$/);
-  return m ? m[1].trim() : s;
-}
-
 function classifyNonTask(text) {
-  if (BYPASS_PREFIX_RE.test(text)) return 'silent';
-  if (isSingleLineCliCommand(text)) return 'silent';
-  if (text.length > 240) return 'task';
-  const stripped = text.replace(/^[\s"'`“”‘’（(【\[]+/, '').replace(/[\s"'`“”‘’）)】\]。，,！!？?；;：:.]+$/, '');
-  if (!stripped || PURE_ACK_RE.test(stripped)) return 'silent';
-  if (ACTION_ACK_RE.test(stripped) || SHORT_FOLLOWUP_RE.test(stripped) || CONTEXT_ONLY_RE.test(stripped)) return 'actionable';
-  if (ACK_LEAD_RE.test(stripped)) {
-    const tail = stripped.replace(ACK_LEAD_RE, '').trim();
-    if (!tail) return 'silent';
-    if (
-      PURE_ACK_RE.test(tail) ||
-      ACTION_ACK_RE.test(tail) ||
-      SHORT_FOLLOWUP_RE.test(tail) ||
-      CONTEXT_ONLY_RE.test(tail) ||
-      SHORT_DELEGATION_TAIL_RE.test(tail)
-    ) {
-      return 'actionable';
-    }
-  }
-  return 'task';
+  return BYPASS_PREFIX_RE.test(text) ? 'silent' : 'task';
 }
 
 function shouldSkipNonTask(text) {
@@ -348,39 +264,6 @@ function getLastAssistantText(entries, currentPrompt) {
     }
   }
   return '';
-}
-
-// Pointer-only injections: the rules live in SKILL.md, so each turn pays ~360–800 B instead of ~7 KB.
-function gateInstruction(isExplicit, skillPath, optimizeOnly = false, isFollowUp = false) {
-  const targetSkill = skillPath || resolveSkillPath();
-  const format = optimizeOnly ? ' Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.' : '';
-  if (isExplicit) {
-    return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing: read ${targetSkill} and follow sections 2–3.${format} Do not execute the task or modify files.`;
-  }
-  const lead = isFollowUp
-    ? 'NEW USER TURN (follow-up): decide again; prior context does not make a vague follow-up concrete. '
-    : '';
-  return [
-    '[PROMPT-OPTIMIZER ROUTER]',
-    `${lead}Before any tool, decide: SKIP (chat, ack, concrete or one-step ask) → just act; exactly one blocking gap → ask that one question; vague substantive work → REWRITE (full criteria: section 1 of ${targetSkill}; read it only on REWRITE), output the rewrite, wait.${format}`,
-  ].join('\n');
-}
-
-function nextStepInstruction(skillPath) {
-  const targetSkill = skillPath || resolveSkillPath();
-  return `[PROMPT-OPTIMIZER NEXT-STEP]\nBefore ending your final reply, apply section 5 of ${targetSkill}: if a high-value next step remains, append after any closing notes: blank line, \`---\`, a bold label (put any prerequisite user action in it), blank line, then exactly 1 plain-text next prompt; otherwise stay silent. Use the latest decisions and verified results to name the specific gap, not repeat settled work.`;
-}
-
-function composeInstruction(primary, includeNext, routerLast = false, skillPath) {
-  if (routerLast && includeNext && primary) {
-    return [nextStepInstruction(skillPath), primary].join('\n\n');
-  }
-  return [primary, includeNext ? nextStepInstruction(skillPath) : ''].filter(Boolean).join('\n\n');
-}
-
-function pendingReplyInstruction(skillPath) {
-  const targetSkill = skillPath || resolveSkillPath();
-  return `[PROMPT-OPTIMIZER PENDING-REPLY]\nThe user is answering your optimized prompt: approve → run it now, no re-optimizing; original/raw → run the original; edits → show the revised prompt and wait (run it if told to); unrelated new task → route it per section 1 of ${targetSkill}.`;
 }
 
 function completePromptOptimizerArgs(prefix) {
@@ -607,30 +490,16 @@ function promptOptimizerExtension(pi) {
         !resolveEffectiveModes(getEntries(ctx)).nextEnabled) return;
     const last = event.context.contextMessages.at(-1);
     const reply = extractAssistantText(last);
-    if (last?.stopReason !== 'stop' || !reply || looksLikeOptimizedPrompt(reply) || /[?？]$/.test(reply)) return;
-    const standardFooter = /^---\s*\n\s*\*\*[^\n]+\*\*[^\n]*\n\s*\n\S/m;
-    const labeledFooter = /^(?:#{1,6} +)?(?:\*\*(?:(?:下一步(?:建议|提示词)?|next step)(?=[\s：:（(—-]|\*\*)|[^\n]*(?:复制发送|直接发|然后发我|copy and send))[^\n]*\*\*[^\n]*|(?:下一步|next step|复制发送|copy and send)[ \t]*[：:])\n(?:[ \t]*\n)*\S/im;
-    const inlineFooter = /^\*\*(?:下一步(?:建议|提示词)?|next step)(?:[：:]\*\*|\*\*[：:])[ \t]*\S/im;
-    if (standardFooter.test(reply) || labeledFooter.test(reply) || inlineFooter.test(reply)) return;
-
-    // shortcut: screen explicit verification gaps and evidence leads; let the footer pass decide if a next step is warranted.
-    const pendingCheck = /(?:未做|还没做|尚未完成)[^。；\n]{0,30}(?:验收|回归测试|审查)|(?:审查|验收)[^。；\n]{0,15}(?:超时|未出结论|未通过)|(?:不能|无法)区分[^。\n]+。[^\n]{0,35}(?:建议|需要)[^。\n]{0,40}(?:核对|确认)|\b(?:not yet|still need(?:s)? to) (?:verify|validate|run (?:the )?(?:tests|review))\b/i;
-    const unverifiedClaim = /(?:还没|未)(?:证明|证实|验证)/;
-    const prose = stripCodeFences(reply);
-    if (/请(?:你)?(?:先)?确认是否(?:授权|同意|允许)[^。！？\n]*[。.!！]?(?:\*\*)?$/.test(prose)) return;
-    if (!pendingCheck.test(prose) && !unverifiedClaim.test(prose)) return;
+    if (last?.stopReason !== 'stop') return;
+    const reason = nextReason(reply);
+    if (!reason) return;
 
     supplementingNextStep = true;
-    const skillPath = nextCheckSkillPath;
     nextCheckSkillPath = null;
     return {
       entries: [...event.entries, {
         type: 'custom_message', customType: supplementType, display: false,
-        content: `The preceding reply is already delivered. ${nextStepInstruction(skillPath)}\n` +
-          'Output only the one copy-ready next-step footer, starting with ---. Do not repeat the reply or do any further work. ' +
-          'Reconcile the preceding reply with the latest user decisions and verified results in the conversation. ' +
-          'Use only available evidence; do not repeat settled work, invent facts, or grant permissions. ' +
-          'If no supported, unfinished action remains within scope, emit no footer.',
+        content: reason,
       }],
       continue: true,
     };
@@ -726,7 +595,8 @@ function promptOptimizerExtension(pi) {
     }
 
     const entries = getEntries(ctx);
-    const { rewriteEnabled, nextEnabled } = resolveEffectiveModes(entries);
+    const { rewriteEnabled, nextEnabled: nextMode } = resolveEffectiveModes(entries);
+    const nextEnabled = nextMode && !OMIT_NEXT_RE.test(rawText);
     currentMode = rewriteEnabled ? 'on' : 'off';
 
     if (rewriteEnabled && rawText && !BYPASS_PREFIX_RE.test(rawText) && isOptimizeOnly(rawText)) {
@@ -752,13 +622,12 @@ function promptOptimizerExtension(pi) {
       return;
     }
 
-    const kind = (!rawText && hasImages) ? 'task' : classifyNonTask(rawText);
-    if (kind === 'silent') {
+    if (shouldSkipNonTask(rawText)) {
       clearSection(event);
       return;
     }
 
-    if (kind === 'actionable' || !rewriteEnabled) {
+    if (!rewriteEnabled) {
       if (!nextEnabled) {
         clearSection(event);
         return;
@@ -787,9 +656,9 @@ Object.assign(promptOptimizerExtension, {
   classifyNonTask,
   shouldSkipNonTask,
   isControlCommand,
-  gateInstruction,
-  nextStepInstruction,
-  pendingReplyInstruction,
+  gateInstruction: (explicit, skill = resolveSkillPath(), ...args) => gateInstruction(explicit, skill, ...args),
+  nextStepInstruction: (skill = resolveSkillPath()) => nextStepInstruction(skill),
+  pendingReplyInstruction: (skill = resolveSkillPath()) => pendingReplyInstruction(skill),
   completePromptOptimizerArgs,
 });
 
