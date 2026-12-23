@@ -6,7 +6,7 @@ A skill that rewrites a vague request into one short, high-signal prompt before 
 
 - **Faithful.** It never changes your intent, scope, numbers or constraints. Missing facts are flagged, not invented.
 - **Selective.** Venting, "yes", "you decide", single-step tweaks, read-only version/status lookups, pure consultation/how-to questions, and already-concrete prompts (even long ones) are skipped silently. When only a single blocking target, file, env, or choice is missing (`One gap, one question`), the agent asks **one plain-text question** directly instead of rewriting; only vague substantive tasks trigger a full rewrite.
-- **Short.** The output is one paragraph plus one confirmation line, not a template or a lecture.
+- **Proportionate.** Preserve intent, constraints and decisions. Chinese rewrites aim for 30–80 characters for a simple clarification, 80–150 for ordinary development or design, and 150–300 for complex tasks. Use comparable brevity in other languages. Never pad or truncate to fit.
 - **Selective follow-ups.** A completed task, audit or answer can reveal a concrete improvement, failed check or material risk. Suggest one copy-ready prompt only when the likely benefit justifies the work.
 - **Any language.** The rewrite and the confirmation line follow the language you wrote in.
 - **Works across agents.** The skill itself runs in Claude Code, Codex, Pi, Cursor, Grok and Antigravity. Optional hooks or extensions make it trigger automatically in Antigravity, Claude Code, Codex and Pi.
@@ -47,7 +47,7 @@ The rewrite applies a few ideas drawn from public advice on prompting current mo
 
 With `next` enabled, weigh relevance, benefit, urgency, confidence and cost. Prefer closing a gap that changes the outcome. Use a blank line, `---`, a bold localized label, another blank line and one plain paragraph. Put any user prerequisite in the label and name the input and completion evidence in the prompt.
 
-When the context supports them, the prompt names the environment, the workflow from entry to outcome, the integrations and regressions to check, and the evidence or files to return. It strictly preserves confirmed authorization boundaries (for example, keeping local-only edits local rather than fabricating commit, push, or deploy permissions) and stays as narrow as the confirmed next action.
+Give one reason, one action and a stopping point. Aim for 40–120 Chinese characters or comparable brevity. Reference existing work and add only essential inputs or evidence for a handoff. Respect confirmed authority. The benefit should clearly outweigh time, quota and risk. Avoid repeated checks unless new evidence could change a decision.
 
 In automatic mode the model judges each real input in context, including acknowledgements, commands with task text such as /plan or /goal, and follow-ups. Confirmations resume the approved request. Host controls, machine events, explicit bypasses and disabled modes retain their own handling.
 

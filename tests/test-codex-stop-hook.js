@@ -64,6 +64,37 @@ test('allows completion when the reply is complete or has already explained the 
   assert.equal(finish('footer', emptyResult + '\n\n---\n**下一步可用指令**\n请逐条核对这 4 个提示词。'), null);
 });
 
+test('an open choice stays with the user even when a risk note follows the options', () => {
+  const choices = '\n1. **直接发布当前草稿**\n2. **先选一个直连模型做草稿对比测试**';
+  const risk = '待验证：本次未发布草稿，风险是双端同时命中异常通道时仍会拒收。';
+  for (const lead of ['再确认你的选择：', '请再确认你的选择：', '**请选择**：', '**Please choose one:**']) {
+    submit(lead);
+    assert.equal(finish(lead, lead + choices + '\n\n' + risk), null);
+  }
+  submit('risk-alone');
+  assert.equal(finish('risk-alone', risk)?.decision, 'block');
+  submit('chosen');
+  assert.equal(finish('chosen', '已确认你的选择：\n1. 只优化工作流\n仍有 1 项测试失败。')?.decision, 'block');
+});
+
+test('routes a follow-up selection before vague work and gives the footer its own soft target', () => {
+  const log = path.join(state, 'selection.jsonl');
+  submit('selection', { prompt: '有任务执行失败了' });
+  const options = '1. 优化工作流\n2. 补充后端日志';
+  assert.equal(finish('selection', options), null);
+  fs.writeFileSync(log, JSON.stringify({ type: 'response_item', payload: {
+    type: 'message', role: 'assistant', content: [{ type: 'output_text', text: options }],
+  } }) + '\n');
+  const turn = { transcript_path: log, turn_id: 'turn-2' };
+  const start = submit('selection', { ...turn, prompt: '我选1优化工作流' }).hookSpecificOutput.additionalContext;
+  assert.match(start, /NEW USER TURN.*SKIP[^.]*selections.*REWRITE/);
+  const check = finish('selection', '专项验收共 19 项，18 项通过，1 项未通过。', turn);
+  assert.match(check.reason, /40–120/);
+  assert.match(check.reason, /soft target/i);
+  assert.match(check.reason, /count cannot identify an item/);
+  assert.match(check.reason, /under the original conditions/);
+});
+
 test('completed work does not spend a continuation on optional verification notes', () => {
   const caveat = '已修复任务完成后重复消耗额度的问题，本机已生效。\n\n仅更新本机，未推送 GitHub。实际额度节省比例尚未实测。';
   for (const [i, reply] of [

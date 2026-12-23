@@ -62,11 +62,11 @@ function gateInstruction(isExplicit, skillPath, optimizeOnly = false, isFollowUp
     return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing. Read ${skillPath} sections 2–3.${format || ' Show only the localized heading, blockquote and approval question. Wait.'} Do not execute the task or modify files.`;
   }
   const lead = isFollowUp
-    ? 'NEW USER TURN (follow-up): decide again; prior context does not make a vague follow-up concrete. '
+    ? 'NEW USER TURN (follow-up): for new goals, prior context does not make a vague follow-up concrete. '
     : '';
   return [
     '[PROMPT-OPTIMIZER ROUTER]',
-    `${lead}Before any tool decide (section 1 of ${skillPath}). REWRITE vague work, symptoms or lay requests. Read §§2–3. Keep every constraint, match useful skills and prove outcomes. Never invent limits. Only localized ### Optimized Prompt, > prompt and approval question. Wait. SKIP chat, assent, simple Q&A and precise tasks including pasted next prompts. If exactly one blocking gap → ask that one question.`,
+    `${lead}Before any tool decide (section 1 of ${skillPath}). SKIP approvals, plan selections, chat, simple Q&A and clear or pasted precise tasks. If exactly one blocking gap → ask that one question. REWRITE vague work, symptoms or imprecise terms. Read §§2–3. Keep intent and constraints, omit guesses and internal checklists. Only localized ### Optimized Prompt, > concise prompt and approval question. Wait.`,
   ].join('\n');
 }
 
@@ -121,10 +121,11 @@ function verificationProse(text) {
     .replace(/(?:此前|之前|前次|上次|上轮|上一轮|原先|当时|修复前|曾经|历史问题[:：]|旧版报告|旧报告|\bpreviously\b)[^，,。；;！？|\n.]*?(?=但|仍|目前|当前|现在|本轮|这次|[，,。；;！？|\n.]|$)/gi, ' ');
 }
 
+const FAILED_CHECK_RE = /(?<![\d.])[1-9]\d*\s*(?:(?:项|条|个|例)(?:测试|用例|检查)?\s*(?:未通过|失败)|(?:tests?\s+|checks?\s+)?fail(?:ed|ures?)?\b)/i;
+
 // These signals request a value check. Only the model sees the user's goal and the final receipts.
 function hasFinding(prose, verification) {
   const marker = /^\s*(?:[-*]\s+)?(?:改进点|Opportunity)\s*[:：]\s*(?!(?:无|暂无|没有|none|n\/a)\s*[。.]*$)\S/i;
-  const failed = /(?<![\d.])[1-9]\d*\s*(?:(?:项|条|个|例)(?:测试|用例|检查)?\s*(?:未通过|失败)|(?:tests?\s+|checks?\s+)?fail(?:ed|ures?)?\b)/i;
   const review = /(?:审查|验收|测试)(?:结果|任务|状态|环节|子代理)?[\s:：]*(?:仍|尚|仍然|已)?(?:超时|未出结论|未通过|失败)/;
   const recurring = /(?:仍然?|还|持续|反复)(?:是|会|易|容易|可能)?(?:不够稳定|不稳定|出错|丢失|漏掉?|遗漏|误判|超时|失败|未通过)|\bstill (?:fails?|unstable|missing)\b/i;
   const unknown = /(?:根因|失败点|影响范围)(?:仍|尚)?(?:未知|不明|未查明)|\broot cause (?:is )?unknown\b/i;
@@ -134,7 +135,7 @@ function hasFinding(prose, verification) {
   return prose.split('\n').some(line => {
     const current = line.replace(/\*\*/g, '').split(resolved).at(-1)
       .replace(/(?<!\d)(?:0|零)\s*(?:项|条|个|例)?\s*(?:测试|验收|审查|检查|用例)?\s*(?:失败|未通过)/g, '');
-    return (verification && blocker.test(current)) || marker.test(current) || failed.test(current) || review.test(current) || recurring.test(current) || unknown.test(current) ||
+    return (verification && blocker.test(current)) || marker.test(current) || FAILED_CHECK_RE.test(current) || review.test(current) || recurring.test(current) || unknown.test(current) ||
       current.split(/[。；]/).some(s => /(?:尚缺|仍缺|还缺)/.test(s) && /证据|回执|日志/.test(s));
   });
 }
@@ -158,6 +159,9 @@ function nextReason(reply) {
   const pendingCheck = /(?:未做|还没做|尚未完成)[^。；\n]{0,30}(?:验收|回归测试|审查)|(?:不能|无法)区分[^。\n]+。[^\n]{0,35}(?:建议|需要)[^。\n]{0,40}(?:核对|确认)|\b(?:not yet|still need(?:s)? to) (?:verify|validate|run (?:the )?(?:tests|review))\b/i;
   const openStep = /(?:还没|未|仍待|尚待|有待)(?:完成)?(?:证明|证实|验证|实测|在(?:浏览器|真机)实操)|\b(?:remains? unverified|not (?:yet )?(?:verified|tested))\b/i;
   const prose = verificationProse(text);
+  // A request to choose can precede a list and closing notes.
+  const choice = /(?:^|[，,。！？!?])[ \t]*(?:(?:再|请[你您]?[先再]?)?确认[你您]的选择|请[你您]?先?选择|please (?:choose|select)(?: one)?|confirm your choice)[：:][ \t]*\r?\n\s*(?:[-*]|\d+[.)、]|[A-Z][.)、])/im;
+  if (choice.test(prose.replace(/\*\*/g, ''))) return;
   // Apply the same completion check to prose and labelled verification notes.
   const labels = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*|\x60)?(待回传|待办|待核对|待验证|Remaining)(?:\*\*|\x60)?[ \t]*[:：](?:\*\*|\x60)?\s*(.*)$/gim;
   let handoff = false;
@@ -174,13 +178,15 @@ function nextReason(reply) {
   return [
     '[PROMPT-OPTIMIZER NEXT-STEP CHECK]',
     'This is a continuation of the existing task. If another hook requires work, follow it first. Defer this footer, report any remaining gap in the updated result and let the next Stop reassess. Wait for background work.',
-    'Only once all work and hooks have settled: Reconcile the preceding reply with the latest user decisions and verified results in the conversation. Even after success or Q&A, give one prompt when a concrete finding supports a worthwhile improvement, verification or risk reduction. An unfinished task is not required.',
-    'If an answer identifies a specific weakness but its impact is uncertain, propose a small read-only comparison that decides whether a change is worthwhile. A generic lack of testing alone is insufficient.',
-    'Choose one outcome directly tied to the goal. Weigh concrete benefit, urgency and confidence against effort and cost. Prefer a failed check over adjacent polish. If no action clearly earns its cost, emit no footer.',
-    "Output only one copy-ready next prompt in the user's language after ---, a bold localized label (include any prerequisite user action) and a blank line. Name the gain or gap and completion evidence. Use exactly 1 plain paragraph, no list, heading, quote or fence.",
-    'For a handoff, name the exact input or artifact, environment and evidence to return. Put any prior user action only in the label. Never assert the user already approved or did it. Do not restart settled work.',
-    'Reuse an exact result or identifier. State the concrete gain or gap, a discriminating check and what counts as done. Keep all coupled conditions or entry points of that one outcome, including the closest counterexample. If evidence is missing, say where to stop.',
-    'Stay silent on resolved issues, speculation, mere caveats, routine extensions, an open choice or an existing suggestion. Respect read-only scope. Never assume approval to write, spend, publish or deploy. A user-owned action stays theirs. Use an available skill only when it helps. Make the prompt work in a fresh chat without a vague reference.',
+    'Wait until all work and hooks have settled. Reconcile the preceding reply with the latest user decisions and verified results in the conversation. Even after success or Q&A, choose one outcome tied to the original goal only if the benefit clearly outweighs time, quota and risk. If no action clearly earns its cost, emit no footer.',
+    'Stay silent for an open choice, confirmation, existing suggestion, login or payment gate, mere caveat, speculation or resolved issue. Avoid repeat tests unless new evidence could change a decision.',
+    'Prioritize unresolved failures affecting the goal. Passing under different conditions leaves the original failure open. Suggest a low-cost check of existing evidence when it can settle the decision. Preserve the exact outcome, conditions and target.',
+    "Output only one copy-ready prompt in the user's language after ---, a bold localized label (include any prerequisite user action) and a blank line. One plain paragraph. Chinese soft target 40–120 characters, never pad or truncate.",
+    'Give one reason, one action and a clear stopping point. Keep the core outcome and omit internal steps. Reference existing work briefly. For a handoff, name the exact input, environment and evidence to return only as needed in a fresh chat. Preserve essential coupled conditions or entry points.',
+    'Check both label and prompt against the evidence. Bind each fact to its object, version and stage. Distinguish what was requested from what actually changed. Reference the existing artifact instead of restating an uncertain baseline. If the proposed check was already answered, stay silent.',
+    'Identify unnamed records by symptom and condition. Use only explicit IDs. A count cannot identify an item or imply its position. Omit incidental counts. Keep required measurements and limits.',
+    'Preserve authority. Never assume approval to write, spend, publish or deploy. State uncertainty and stop at missing evidence. Use a skill only if it helps.',
+    FAILED_CHECK_RE.test(prose) && 'Check whether the reported failure still affects the requested outcome under the original conditions. If so and an authorized diagnosis remains, give one read-only comparison using existing records. Refer to the differing conditions, not test numbers. Ignore examples and resolved failures.',
     missingExplanation && 'Preserve batch identifiers and counts. Check the inputs item by item, including capture and recommendation status for captured prompts.',
     'Draft text only. Preserve scope and approval boundaries. Do not call tools, repeat work, or claim unverified results.',
   ].filter(Boolean).join('\n');
