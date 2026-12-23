@@ -1019,12 +1019,8 @@ function cmdStop(payload) {
         !(last.step_index >= turn.lastNextStepAt)) return {};
     const user = rows.findLast(isExplicitUserInput);
     if (user && (turn.stepNum != null ? turn.stepNum !== user.step_index : !sameUserMessage(user, extractUserText(payload.lastUserInput)))) return {};
-    const reply = digestText(last.content);
-    const revised = turn.requestedAt != null && !rows.some(row =>
-      row.step_index > turn.requestedAt && row.type === 'PLANNER_RESPONSE' && row.tool_calls?.length);
-    if (revised && (!payload.continuationActive || turn.rechecked || turn.reply === reply ||
-        last.step_index <= turn.requestedAt)) return {};
-    atomicWrite(file, JSON.stringify({ ...turn, requestedAt: last.step_index, reply, rechecked: turn.rechecked || revised }));
+    if (turn.requestedAt != null) return {};
+    atomicWrite(file, JSON.stringify({ ...turn, requestedAt: last.step_index }));
     return { decision: 'continue', reason };
   }, {}));
 }

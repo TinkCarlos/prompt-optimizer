@@ -189,9 +189,9 @@ try {
     );
     assert(
       section.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
-      section.includes('until the final hook') &&
+      section.includes('settled final reply') &&
       section.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md') &&
-      section.includes('No suggestion yet') &&
+      section.includes("predict the user's next request") &&
       section.includes('approval question') &&
       section.includes('Never on rewrite') &&
       Buffer.byteLength(section) <= 900
@@ -641,9 +641,9 @@ try {
       skillAwareSec.includes('section 1 of /mock/skills/prompt-optimizer/SKILL.md') &&
       skillAwareSec.includes('section 5 of /mock/skills/prompt-optimizer/SKILL.md') &&
       skillAwareSec.includes('exactly one blocking gap') &&
-      skillAwareSec.includes('No suggestion yet') &&
-      skillAwareSec.includes('待回传') &&
-      skillAwareSec.includes('Remaining:') &&
+      skillAwareSec.includes("predict the user's next request") &&
+      skillAwareSec.includes('one short prompt') &&
+      skillAwareSec.includes('Draft only') &&
       Buffer.byteLength(skillAwareSec) <= 900,
       'Pi extension injects compact pointer-only router and next-step referencing SKILL.md'
     );

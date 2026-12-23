@@ -47,11 +47,13 @@ The rewrite applies a few ideas drawn from public advice on prompting current mo
 
 With `next` enabled, weigh relevance, benefit, urgency, confidence and cost. Prefer closing a gap that changes the outcome. Use a blank line, `---`, a bold localized label, another blank line and one plain paragraph. Put any user prerequisite in the label and name the input and completion evidence in the prompt.
 
-Give one reason, one action and a stopping point. Aim for 40–120 Chinese characters or comparable brevity. Reference existing work and add only essential inputs or evidence for a handoff. Respect confirmed authority. The benefit should clearly outweigh time, quota and risk. Avoid repeated checks unless new evidence could change a decision.
+The model predicts your next request from the goal, preferences and results in this conversation. It prioritizes a remaining failure, then a clear next stage, then an evidence-backed improvement. For example, an isolated build can pass while the installed service still fails. Updating and verifying the service may be worthwhile. A missing commit or release alone is no reason to suggest one.
+
+Chinese prompts typically use 10–30 characters for simple follow-ups, 30–80 for routine work or 80–150 for complex tasks. Preserve essential conditions. A draft grants no authority. Require clear benefit over time, quota and risk. Avoid repeat checks without new evidence.
 
 In automatic mode the model judges each real input in context, including acknowledgements, commands with task text such as /plan or /goal, and follow-ups. Confirmations resume the approved request. Host controls, machine events, explicit bypasses and disabled modes retain their own handling.
 
-Codex, Claude Code and Antigravity use Stop. Pi uses agent_before_settle. The initial reply states the finding, using a label such as Remaining: or Opportunity: when relevant. The hook also checks for failed checks and ongoing problems. The model then decides whether the action is worthwhile. Antigravity requires fullyIdle. Pi waits for pending messages and continuations. Concurrent Stop hooks have no guaranteed order. Complete any other required work first, then reassess the latest result. A closed host cannot receive a new reply.
+The model includes the suggestion in the final reply once known work settles, without extra tools or memory searches. Stop in Codex, Claude Code and Antigravity, and agent_before_settle in Pi, can request at most one extra check per user turn for a missed failure or required handoff. An opportunity label alone is insufficient. Antigravity requires fullyIdle. Pi waits for pending messages and continuations. Concurrent hooks have no guaranteed order. The initial reply cannot anticipate later hooks. Finish any further work and reassess the latest result without duplicating a suggestion.
 
 Across long tool runs and repeated context compactions, the hooks keep the reminder active without re-running prompt rewriting: Antigravity refreshes `[PROMPT-OPTIMIZER NEXT-STEP]` once after each `CHECKPOINT` compaction and every 16 steps (`PROMPT_OPTIMIZER_NEXT_REFRESH_STEPS`), Claude Code restores it on `SessionStart` (`matcher: "compact"`), and all host hooks clear stale pending-confirmation state at compaction boundaries while scanning up to 64 MB of transcript tail in bounded chunks.
 
@@ -73,7 +75,7 @@ Evaluated in a read-only **108-case offline replay benchmark** sampled across 10
 
 Caveats: offline text-only replay omits original historical screenshot binaries (giving historical multimodal turns an anchor advantage on image-only bugs), and live routing/rewrite quality still depends on your task and model; the rewrite stays compact so it is cheap to read and easy to reject with `use original` or `raw:`.
 
-All three adapters share hooks/prompt-optimizer-policy.cjs. Copy it next to the adapter before upgrading the script and its completion event configuration. Short messages also receive the routing instruction. A deferred footer can require an additional model response.
+All three adapters share hooks/prompt-optimizer-policy.cjs. Copy it next to the adapter before upgrading the script and its completion event configuration. Short messages also receive the routing instruction. A fallback check can require an additional model response.
 
 ## Install
 

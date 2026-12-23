@@ -89,7 +89,7 @@ test('routes a follow-up selection before vague work and gives the footer its ow
   const start = submit('selection', { ...turn, prompt: '我选1优化工作流' }).hookSpecificOutput.additionalContext;
   assert.match(start, /NEW USER TURN.*SKIP[^.]*selections.*REWRITE/);
   const check = finish('selection', '专项验收共 19 项，18 项通过，1 项未通过。', turn);
-  assert.match(check.reason, /40–120/);
+  assert.match(check.reason, /10–30.*30–80.*80–150/);
   assert.match(check.reason, /soft target/i);
   assert.match(check.reason, /count cannot identify an item/);
   assert.match(check.reason, /under the original conditions/);
@@ -118,6 +118,7 @@ test('completed work does not spend a continuation on optional verification note
     '类型检查已通过，但发布条件未满足。\n待验证：并发写入能否稳定完成。',
     '验收已通过。\n待验证：上线前必须核查权限。',
     '已完成。\n待回传：包含 Hook 回执的完整运行记录',
+    '已完成。\n待回传：\n包含 Hook 回执的完整运行记录',
     '已完成。\n待验证：可选检查。\n仍有 1 项测试失败。',
     '修复后仍有 1 项测试未通过。',
     'All checks passed.\nRemaining: Required approval before release.',
@@ -147,10 +148,10 @@ test('considers evidence after Q&A and counts failed checks without repeating th
   const gap = '专项验收共 19 项，18 项通过，1 项未通过。缺少前文时，模型仍可能把附加检查误当成全部任务。';
   const finding = '已具备将用户的大白话转换为专业术语和行业行话的能力，但实际执行中还不够稳定。';
   const ongoing = '当时还不稳定。\n从当时的规则看，**这几种情况仍然容易漏**：';
-  for (const [i, reply] of [gap, finding, ongoing, '改进点：现有规则缺少明确的术语取舍标准。'].entries()) {
+  for (const [i, reply] of [gap, finding, ongoing, '改进点：' + gap].entries()) {
     const id = 'finding-' + i;
     const start = submit(id).hookSpecificOutput.additionalContext;
-    assert.match(start, /改进点/);
+    assert.match(start, /predict the user's next request/);
     const check = finish(id, reply);
     assert.equal(check?.decision, 'block');
     assert.match(check.reason, /Q&A/);
@@ -161,7 +162,7 @@ test('considers evidence after Q&A and counts failed checks without repeating th
   for (const [i, reply] of ['本次仅检查规则和已有记录，未修改 Skill，未进行跨行业专项量化测试。',
     '> ' + gap, '此前' + finding + '本轮已通过。', '验收 0 项未通过。', '验收 0 个用例未通过。',
     '0 项测试未通过', '0 个测试失败', '验收期间额外设置了请求超时。',
-    '改进点：无。', '- **改进点：** 无'].entries()) {
+    '改进点：现有规则缺少明确的术语取舍标准。', '改进点：无。', '- **改进点：** 无'].entries()) {
     const id = 'closed-' + i;
     submit(id);
     assert.equal(finish(id, reply), null);
@@ -234,7 +235,7 @@ test('tracks confirmed optimizer prompts across Stop and preserves state across 
   assert.doesNotMatch(repair.reason, /’/);
 });
 
-test('defers the footer to the last Stop, including after other hooks', () => {
+test('predicts in the settled reply and waits for idle before a fallback', () => {
   const gap = '本地通过，云端并发未验证。';
   submit('resolved-by-peer');
   assert.equal(finish('resolved-by-peer', gap)?.decision, 'block');
@@ -243,7 +244,8 @@ test('defers the footer to the last Stop, including after other hooks', () => {
     const id = 'settled-' + host;
     const turn_id = host === 'codex' ? 't1' : undefined;
     const start = run(id, 'UserPromptSubmit', { turn_id, prompt: '/plan 输入框打字时停一下再搜，别每个字都发请求' }, host);
-    assert.match(start.hookSpecificOutput.additionalContext, /No suggestion yet.*No directions yet/);
+    assert.match(start.hookSpecificOutput.additionalContext, /settled final reply[\s\S]*predict the user's next request/);
+    assert.doesNotMatch(start.hookSpecificOutput.additionalContext, /Defer section 5|No suggestion yet/);
     assert.equal(finish(id, gap, { turn_id, background_tasks: [id] }, host), null);
     const done = finish(id, gap, { turn_id, stop_hook_active: true }, host);
     assert.equal(done?.decision, 'block');
@@ -259,7 +261,7 @@ test('defers the footer to the last Stop, including after other hooks', () => {
   }
 });
 
-test('only new tool results can reopen a competing stop and stale replies cannot claim another user turn', () => {
+test('one fallback per turn includes competing hooks and stale replies cannot claim another user turn', () => {
   const log = path.join(state, 'transcript.jsonl');
   const fields = { transcript_path: log };
   const gap = '本地通过，云端并发未验证。';
@@ -269,11 +271,12 @@ test('only new tool results can reopen a competing stop and stale replies cannot
   assert.equal(finish('peer', gap, fields).decision, 'block');
   assert.equal(finish('peer', gap, fields), null);
   fs.appendFileSync(log, JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 't1' } }) + '\n');
-  assert.equal(finish('peer', gap, { ...fields, stop_hook_active: true }).decision, 'block');
+  assert.equal(finish('peer', gap, { ...fields, stop_hook_active: true }), null, 'same user turn');
   assert.equal(finish('peer', gap, fields), null);
-  assert.equal(finish('peer', gap, { ...fields, stop_hook_active: true }), null);
-  assert.equal(finish('peer', emptyResult, { ...fields, stop_hook_active: true }).decision, 'block');
-  assert.equal(finish('peer', emptyResult, { ...fields, stop_hook_active: true }), null);
+  assert.equal(finish('peer', emptyResult, { ...fields, stop_hook_active: true }), null, 'same user turn');
+  const fresh = { ...fields, turn_id: 'turn-2' };
+  submit('peer', fresh);
+  assert.equal(finish('peer', gap, fresh)?.decision, 'block');
   run('stale', 'UserPromptSubmit', { ...fields, turn_id: undefined, prompt: '继续' }, 'claude');
   assert.equal(finish('stale', gap, { ...fields, turn_id: undefined }, 'claude'), null);
   fs.appendFileSync(log, JSON.stringify({ type: 'user', message: { role: 'user', content: '继续' } }) + '\n');
@@ -324,4 +327,23 @@ test('quoted and historical verification failures do not reopen completed work',
     assert.equal(finish(session, current)?.decision, 'block', current);
     assert.equal(finish(session, current, { stop_hook_active: true }), null);
   }
+});
+
+test('a passing build can still leave the user on the broken release', () => {
+  const reply = '目前仅完成本地源码修改和构建验证，未提交、推送或替换本机常驻 MCP，当前运行的旧版仍有此问题。';
+  const start = submit('runtime', { prompt: '按你说的改，超过200行自动分页' });
+  assert.match(start.hookSpecificOutput.additionalContext, /settled final reply/);
+  const result = finish('runtime', reply);
+  assert.equal(result?.decision, 'block');
+  assert.match(result.reason, /running version/);
+  assert.equal(finish('runtime', reply, { stop_hook_active: true }), null);
+
+  submit('resolved');
+  assert.equal(finish('resolved', reply + '\n复测通过。'), null);
+  submit('local-only');
+  assert.equal(finish('local-only', reply + '\n本地复测通过。')?.decision, 'block');
+  submit('inline');
+  assert.equal(finish('inline', reply + '\n\n---\n**下一步**\n\n更新本机，重启共享 MCP 并验证'), null);
+  submit('quote');
+  assert.equal(finish('quote', '> ' + reply + '\n复测通过。'), null);
 });

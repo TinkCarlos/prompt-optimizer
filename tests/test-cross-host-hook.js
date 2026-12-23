@@ -37,9 +37,9 @@ try {
   );
   assert(
     ctx.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
-    ctx.includes('until the final hook') &&
+    ctx.includes('settled final reply') &&
     ctx.includes('section 5 of') &&
-    ctx.includes('No suggestion yet') &&
+    ctx.includes("predict the user's next request") &&
     ctx.includes('approval question') &&
     ctx.includes('Never on rewrite') &&
     Buffer.byteLength(ctx) <= 900
@@ -389,8 +389,8 @@ try {
     claudeSkillAware.includes('section 1 of') &&
     claudeSkillAware.includes('section 5 of') &&
     claudeSkillAware.includes('exactly one blocking gap') &&
-    claudeSkillAware.includes('No suggestion yet') &&
-    claudeSkillAware.includes('待回传') &&
+    claudeSkillAware.includes("predict the user's next request") &&
+    claudeSkillAware.includes('one short prompt') &&
     Buffer.byteLength(claudeSkillAware) <= 900,
     'claude host injects compact pointer-only router and next-step referencing Claude SKILL.md'
   );
@@ -401,8 +401,8 @@ try {
     codexSkillAware.includes('section 1 of') &&
     codexSkillAware.includes('section 5 of') &&
     codexSkillAware.includes('exactly one blocking gap') &&
-    codexSkillAware.includes('No suggestion yet') &&
-    codexSkillAware.includes('待回传') &&
+    codexSkillAware.includes("predict the user's next request") &&
+    codexSkillAware.includes('one short prompt') &&
     Buffer.byteLength(codexSkillAware) <= 900,
     'codex host injects compact pointer-only router and next-step referencing Codex SKILL.md'
   );

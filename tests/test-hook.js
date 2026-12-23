@@ -521,8 +521,8 @@ try {
       bothText.includes('Before any tool') &&
       bothText.includes('exactly one blocking gap') &&
       bothText.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
-      bothText.includes('until the final hook') &&
-      bothText.includes('No suggestion yet') &&
+      bothText.includes('settled final reply') &&
+      bothText.includes("predict the user's next request") &&
       bothText.includes('Never on rewrite') &&
       bothText.includes('section 5 of') &&
       Buffer.byteLength(bothText) <= 900,
@@ -2182,7 +2182,7 @@ try {
     assert.strictEqual(finished.decision, 'continue');
     assert.match(finished.reason, /NEXT-STEP CHECK/);
     assert.deepStrictEqual(stop(), {});
-    // Only a new tool call can reopen a peer continuation. Recover truncated text from the matching full row.
+    // A peer tool call or changed conclusion cannot spend the same turn's budget twice.
     const fullPath = path.join(tmpState, 'transcript_full.jsonl');
     const resumed = { ...finalRow, step_index: 4, content: '- `待回传：` 包含 Hook 回执的完整运行记录' };
     writeTx([finalRow, { step_index: 3, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command' }] },
@@ -2190,11 +2190,21 @@ try {
     fs.writeFileSync(fullPath, JSON.stringify(finalRow));
     assert.deepStrictEqual(stop(), {});
     fs.writeFileSync(fullPath, JSON.stringify(resumed));
-    assert.strictEqual(stop({ continuationActive: true }).decision, 'continue');
-    assert.deepStrictEqual(stop(), {});
-    writeTx([{ ...finalRow, step_index: 5, content: 'AGY 端的实际回复仍待验证。' }]);
-    assert.strictEqual(stop({ continuationActive: true }).decision, 'continue');
     assert.deepStrictEqual(stop({ continuationActive: true }), {});
+    writeTx([{ ...finalRow, step_index: 5, content: 'AGY 端的实际回复仍待验证。' }]);
+    assert.deepStrictEqual(stop({ continuationActive: true }), {});
+
+    // A new user turn can recover a truncated final row only from its matching full row.
+    const later = { step_index: 6, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '继续' };
+    writeTx([later]);
+    const newTurn = { ...stopTurn, initialNumSteps: 7, lastUserInput: later.content };
+    assert(getInjectedText(runHook(newTurn)).includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
+    const full = { ...resumed, step_index: 7 };
+    writeTx([later, { ...full, content: '', truncated_fields: ['content'] }]);
+    assert.deepStrictEqual(stop(newTurn), {});
+    fs.writeFileSync(fullPath, JSON.stringify(full));
+    assert.strictEqual(stop(newTurn).decision, 'continue');
+    assert.deepStrictEqual(stop(newTurn), {});
 
     // 41. Injections are pointers; the detailed rewrite/next-step rules must live in SKILL.md.
     const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');

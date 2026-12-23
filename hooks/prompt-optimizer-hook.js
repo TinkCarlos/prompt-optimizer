@@ -392,7 +392,7 @@ function rememberRewriteTurn(payload, session) {
 }
 
 function stopEvidence(payload, turn) {
-  if (!payload.transcript_path || !fs.existsSync(payload.transcript_path)) return { toolId: '', preserveResult: HOST === 'codex' };
+  if (!payload.transcript_path || !fs.existsSync(payload.transcript_path)) return { preserveResult: HOST === 'codex' };
   const fd = fs.openSync(payload.transcript_path, 'r');
   try {
     const size = fs.fstatSync(fd).size;
@@ -404,11 +404,8 @@ function stopEvidence(payload, turn) {
       const reply = rows.slice(idx + 1).findLast(row => getEntryRole(row) === 'assistant' && extractClaudeCodexText(row));
       if (!reply || extractClaudeCodexText(reply).trim() !== payload.last_assistant_message.trim()) return null;
     }
-    const tool = rows.findLast(row => row.payload?.type === 'function_call_output' ||
-      row.payload?.type === 'custom_tool_call_output' || row.message?.content?.some?.(part => part.type === 'tool_result'));
     const meta = HOST === 'codex' && (size <= 1024 * 1024 ? rows[0] : readHostTranscriptSlice(fd, 0, 256 * 1024).rows[0]);
     return {
-      toolId: tool?.payload?.call_id || tool?.uuid || '',
       preserveResult: meta?.type === 'session_meta' && meta.payload?.source === 'exec',
     };
   } finally {
@@ -439,20 +436,13 @@ function checkCodexStop(payload, session) {
   if (evidence === null) return;
   if (!turn.seen) atomicWrite(mark, JSON.stringify({ ...turn, seen: true }));
   if (!reason) return;
-  const claim = nextTurnFile(payload, ['continued', turn.generation, evidence.toolId]);
-  const reply = hashId(payload.last_assistant_message);
+  // Peer hooks may revise the reply or use tools. The budget belongs to the user turn.
+  const claim = nextTurnFile(payload, ['continued', turn.generation, '']);
   try {
-    fs.writeFileSync(claim, reply, { flag: 'wx' });
+    fs.writeFileSync(claim, '{}', { flag: 'wx' });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    // A peer can revise only the conclusion, without new tools. Allow one changed-text recheck.
-    if (!payload.stop_hook_active || fs.readFileSync(claim, 'utf8') === reply) return;
-    try {
-      fs.writeFileSync(nextTurnFile(payload, ['revised', turn.generation]), reply, { flag: 'wx' });
-    } catch (retryError) {
-      if (retryError.code !== 'EEXIST') throw retryError;
-      return;
-    }
+    return;
   }
   // codex exec exports only the last assistant message, including when no transcript is saved.
   const exportNote = evidence.preserveResult
