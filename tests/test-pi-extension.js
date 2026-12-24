@@ -194,7 +194,7 @@ try {
       section.includes("predict the user's next request") &&
       section.includes('approval question') &&
       section.includes('Never on rewrite') &&
-      Buffer.byteLength(section) <= 900
+      Buffer.byteLength(section) <= 960
     );
   }
 
@@ -625,7 +625,7 @@ try {
 
     const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
     assert(
-      Buffer.byteLength(skillText) <= 11526 &&
+      Buffer.byteLength(skillText) <= 13000 &&
       [
         '`/skill:<name>`', 'One gap, one question', '"start the project"', '"deploy"',
         'never downgrading settled specs', 'practitioner vocabulary', 'exactly 1',
@@ -644,7 +644,7 @@ try {
       skillAwareSec.includes("predict the user's next request") &&
       skillAwareSec.includes('one short prompt') &&
       skillAwareSec.includes('Draft only') &&
-      Buffer.byteLength(skillAwareSec) <= 900,
+      Buffer.byteLength(skillAwareSec) <= 960,
       'Pi extension injects compact pointer-only router and next-step referencing SKILL.md'
     );
     const piActionOnly = hSkillAware.runTurn('you decide').section;
@@ -670,7 +670,7 @@ try {
       piFollowUpSec.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < piFollowUpSec.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
       piFollowUpSec.includes('NEW USER TURN (follow-up)') &&
       piFollowUpSec.includes('prior context does not make a vague follow-up concrete') &&
-      Buffer.byteLength(piFollowUpSec) <= 900,
+      Buffer.byteLength(piFollowUpSec) <= 960,
       'Pi follow-up emits anti-momentum reset and places ROUTER last'
     );
   }

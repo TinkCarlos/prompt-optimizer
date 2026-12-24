@@ -66,7 +66,7 @@ function gateInstruction(isExplicit, skillPath, optimizeOnly = false, isFollowUp
     : '';
   return [
     '[PROMPT-OPTIMIZER ROUTER]',
-    `${lead}Before any tool decide (section 1 of ${skillPath}). SKIP approvals, plan selections, chat, simple Q&A and clear or pasted precise tasks. If exactly one blocking gap → ask that one question. REWRITE vague work, symptoms or imprecise terms. Read §§2–3. Keep intent and constraints, omit guesses and internal checklists. Only localized ### Optimized Prompt, > concise prompt and approval question. Wait.`,
+    `${lead}Before any tool decide (section 1 of ${skillPath}). SKIP approvals, plan selections, chat, simple Q&A and clear/pasted tasks. If exactly one blocking gap → ask that one question. REWRITE vague/mixed asks, symptoms or broad quality asks. Read §§2–3: map to accurate practitioner terms and trade shorthand, keep intent/constraints, omit guesses. Only localized ### Optimized Prompt, > concise prompt and approval question. Wait.`,
   ].join('\n');
 }
 

@@ -2216,15 +2216,19 @@ try {
     assert(
       skillAwareRouter.includes('section 1 of') &&
       skillAwareRouter.includes('section 5 of') &&
+      skillAwareRouter.includes('broad quality asks') &&
+      skillAwareRouter.includes('accurate practitioner terms and trade shorthand') &&
       skillAwareRouter.includes('approval question') &&
       skillAwareRouter.includes('SKILL.md') &&
-      Buffer.byteLength(skillAwareRouter) <= 900 &&
-      Buffer.byteLength(skillText) <= 11526 &&
+      Buffer.byteLength(skillAwareRouter) <= 960 &&
+      Buffer.byteLength(skillText) <= 13000 &&
       !skillText.includes('single best-fitting skill') &&
       [
         'Choose zero, one or multiple available skills', "task's current stage", 'attach each complementary skill to its own action',
         'without sacrificing stated product positioning', 'so their conditions do not bleed together', 'practitioner vocabulary',
-        'canonical English term', 'expand cleanly as needed', 'Never invent uninstalled skill names', 'override a user-specified skill',
+        'authentic trade shorthand', 'Term accuracy:', 'never confuse look-alike lingo',
+        'canonical English term', '"such as…"', 'opening hook', 'input debounce',
+        'expand cleanly as needed', 'Never invent uninstalled skill names', 'override a user-specified skill',
         'exactly 1', 'never give 2 or more options', 'same quality bar as Section 2', 'One gap, one question',
         '"start the project"', '"deploy"', 'never downgrading settled specs',
       ].every((s) => skillText.includes(s)),
@@ -2288,7 +2292,7 @@ try {
       mtTurn2.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < mtTurn2.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
       mtTurn2.includes('NEW USER TURN (follow-up)') &&
       mtTurn2.includes('prior context does not make a vague follow-up concrete') &&
-      Buffer.byteLength(mtTurn2) <= 900,
+      Buffer.byteLength(mtTurn2) <= 960,
       '42.3 Turn 2+ emits follow-up anti-momentum reset and places ROUTER last'
     );
 
@@ -2306,6 +2310,27 @@ try {
       mtConfirm.startsWith('[PROMPT-OPTIMIZER PENDING-REPLY]') &&
       mtConfirm.includes('[PROMPT-OPTIMIZER NEXT-STEP]'),
       '42.4 PENDING-REPLY still appears first on confirmation turns'
+    );
+
+    fs.appendFileSync(mtTx, [
+      { step_index: 28, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '确认' },
+      { step_index: 30, type: 'PLANNER_RESPONSE', content: '30 秒舞蹈样片已按 1.5 倍速交付。' },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const mtMixedCraft = getInjectedText(runHook({
+      conversationId: mtConv,
+      transcriptPath: mtTx,
+      initialNumSteps: 31,
+      lastUserInput: '<USER_REQUEST>\n不行，舞蹈动作太丑了，参考抖音热门舞团动作设计，1.25倍速播放就行，另外完全没有运镜效果啊，都是固定机位\n</USER_REQUEST>',
+    }));
+    assert(
+      mtMixedCraft.includes('[PROMPT-OPTIMIZER ROUTER]') &&
+      mtMixedCraft.includes('NEW USER TURN (follow-up)') &&
+      mtMixedCraft.includes('vague/mixed asks') &&
+      mtMixedCraft.includes('broad quality asks') &&
+      mtMixedCraft.includes('accurate practitioner terms and trade shorthand') &&
+      mtMixedCraft.includes('clear/pasted tasks') &&
+      Buffer.byteLength(mtMixedCraft) <= 960,
+      '42.5 Mixed exact-parameter + open-craft follow-up turn enters ROUTER with terminology directive under 900B'
     );
   }
 

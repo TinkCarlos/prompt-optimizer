@@ -42,7 +42,7 @@ try {
     ctx.includes("predict the user's next request") &&
     ctx.includes('approval question') &&
     ctx.includes('Never on rewrite') &&
-    Buffer.byteLength(ctx) <= 900
+    Buffer.byteLength(ctx) <= 960
   );
   assert(ctx.includes(path.join('.claude', 'skills', 'prompt-optimizer', 'SKILL.md')));
   assert(context('claude', { session_id: 's1b', prompt: 'you decide' }).includes('[PROMPT-OPTIMIZER ROUTER]') && context('claude', { session_id: 's1b', prompt: 'you decide' }).includes('[PROMPT-OPTIMIZER NEXT-STEP]'));
@@ -97,7 +97,7 @@ try {
 
   // Pointer-only router delegates follow-up and multi-turn rules to section 1 of SKILL.md.
   const multiCtx = context('codex', { session_id: 's-multi', prompt: '开头几个模块太普通了，换个酷炫的样式' });
-  assert(multiCtx.includes('[PROMPT-OPTIMIZER ROUTER]') && multiCtx.includes('section 1 of') && Buffer.byteLength(multiCtx) <= 900, 'Expected compact pointer-only ROUTER');
+  assert(multiCtx.includes('[PROMPT-OPTIMIZER ROUTER]') && multiCtx.includes('section 1 of') && Buffer.byteLength(multiCtx) <= 960, 'Expected compact pointer-only ROUTER');
 
   // /skill, $skill or @file followed by a real task body must enter ROUTER.
   for (const [idx, prompt] of [
@@ -372,7 +372,7 @@ try {
 
   const skillText = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
   assert(
-    Buffer.byteLength(skillText) <= 11526 &&
+    Buffer.byteLength(skillText) <= 13000 &&
     !skillText.includes('single best-fitting skill') &&
     [
       '`/name`', '`$name`', '`/skill:<name>`', 'One gap, one question', '"start the project"', '"deploy"',
@@ -391,7 +391,7 @@ try {
     claudeSkillAware.includes('exactly one blocking gap') &&
     claudeSkillAware.includes("predict the user's next request") &&
     claudeSkillAware.includes('one short prompt') &&
-    Buffer.byteLength(claudeSkillAware) <= 900,
+    Buffer.byteLength(claudeSkillAware) <= 960,
     'claude host injects compact pointer-only router and next-step referencing Claude SKILL.md'
   );
   context('codex', { session_id: 's-codex-skill-aware', prompt: '/prompt-optimizer next on' });
@@ -403,7 +403,7 @@ try {
     codexSkillAware.includes('exactly one blocking gap') &&
     codexSkillAware.includes("predict the user's next request") &&
     codexSkillAware.includes('one short prompt') &&
-    Buffer.byteLength(codexSkillAware) <= 900,
+    Buffer.byteLength(codexSkillAware) <= 960,
     'codex host injects compact pointer-only router and next-step referencing Codex SKILL.md'
   );
 
@@ -429,7 +429,7 @@ try {
     claudeFollowUp.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < claudeFollowUp.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
     claudeFollowUp.includes('NEW USER TURN (follow-up)') &&
     claudeFollowUp.includes('prior context does not make a vague follow-up concrete') &&
-    Buffer.byteLength(claudeFollowUp) <= 900,
+    Buffer.byteLength(claudeFollowUp) <= 960,
     'Claude follow-up emits anti-momentum reset and places ROUTER last'
   );
   const codexFollowUp = context('codex', {
@@ -442,7 +442,7 @@ try {
     codexFollowUp.indexOf('[PROMPT-OPTIMIZER NEXT-STEP]') < codexFollowUp.indexOf('[PROMPT-OPTIMIZER ROUTER]') &&
     codexFollowUp.includes('NEW USER TURN (follow-up)') &&
     codexFollowUp.includes('prior context does not make a vague follow-up concrete') &&
-    Buffer.byteLength(codexFollowUp) <= 900,
+    Buffer.byteLength(codexFollowUp) <= 960,
     'Codex follow-up emits anti-momentum reset and places ROUTER last'
   );
 
