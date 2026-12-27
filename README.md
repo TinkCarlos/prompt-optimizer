@@ -19,16 +19,17 @@ You type a rough request. The agent first decides, silently, whether a rewrite w
 You:    make a deck introducing the new product
 
 Agent:  ### Optimized Prompt
-        > Draft the structure and slide-by-slide copy for a new-product deck that lets busy
-        > decision makers grasp in a few minutes what problem it solves, why it works and how
-        > to try it next; build it from the real product materials, mark missing numbers as
-        > blanks instead of inventing them, and avoid empty slogans.
+        > Make a deck introducing the new product. Use the product materials to help viewers
+        > explain what problem it solves and when it helps. Use examples supported by the
+        > materials and avoid promising results we cannot substantiate.
         Use this prompt? (approve / edit / use original)
 
 You:    approve          -> the agent runs the optimized prompt
 ```
 
-The rewrite applies a few ideas drawn from public advice on prompting current models (for example from Felix Rieseberg of Anthropic): ask for the goal behind the task, translate everyday layperson descriptions and broad quality asks into exact practitioner vocabulary and authentic trade shorthand without confusing look-alike terms or over-specifying (for example, "looks like glass" -> glassmorphism, or supplying 2–4 non-locking `"such as…"` domain anchors for open asks), point at first-hand material and the methods practitioners actually use instead of "act as an expert", name an external way to verify the result, and describe the deliverable by what it must achieve for its audience.
+Drawing on public prompting advice (including tips from Felix Rieseberg of Anthropic), the rewrite starts with your goal and adds a useful distinction that a superficial answer might miss. “Typing in search feels slow” calls for distinguishing delayed keystroke feedback from slow results. “Search only after I pause” gives a reason to name input debouncing. Technical terms earn their place by making the request clearer.
+
+If you ask for “100x faster”, the rewrite keeps that target and makes the comparison reproducible. The same phrase in a sample prompt stays an example unless you adopt it. Measurements keep their original meaning. If you ask for three openings and want to pick before combining them, the rewrite preserves both the count and your decision.
 
 ### What gets skipped
 
@@ -47,7 +48,7 @@ The rewrite applies a few ideas drawn from public advice on prompting current mo
 
 With `next` enabled, weigh relevance, benefit, urgency, confidence and cost. Prefer closing a gap that changes the outcome. Use a blank line, `---`, a bold localized label, another blank line and one plain paragraph. Put any user prerequisite in the label and name the input and completion evidence in the prompt.
 
-The model predicts your next request from the goal, preferences and results in this conversation. It prioritizes a remaining failure, then a clear next stage, then an evidence-backed improvement. For example, an isolated build can pass while the installed service still fails. Updating and verifying the service may be worthwhile. A missing commit or release alone is no reason to suggest one.
+Prioritize a remaining obstacle, then a clear next stage. If saving still feels slow after a settings page redesign, suggest measuring the time from the click to visible feedback and then to completion. When evidence is missing, seek the observation that distinguishes likely causes. Keep the original permissions and never assume consent to commit or release.
 
 Chinese prompts typically use 10–30 characters for simple follow-ups, 30–80 for routine work or 80–150 for complex tasks. Preserve essential conditions. A draft grants no authority. Require clear benefit over time, quota and risk. Avoid repeat checks without new evidence.
 
