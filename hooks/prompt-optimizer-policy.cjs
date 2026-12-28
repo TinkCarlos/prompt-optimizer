@@ -123,7 +123,7 @@ function shouldOmitNext(text) {
   const body = stripCodeFences(text)
     .replace(/^(?:[/@$]\S+[ \t]+)+/, '')
     .replace(/^[ \t]*>.*$/gm, '')
-    .replace(/“[^”\n]*”|「[^」\n]*」|"[^"\n]*"|\x60[^\x60\n]*\x60/g, '…');
+    .replace(/“[^“”\n]*”|「[^「」\n]*」|"[^"\n]*"|\x60[^\x60\n]*\x60/g, '…');
   if (OMIT_NEXT_RE.test(body)) return true;
   // "Only returns an empty list" reports a symptom when the request is diagnostic.
   const diagnostic = /排查|异常|报错|故障|修复|怎么|为何|为什么|原因/.test(body);
@@ -161,7 +161,7 @@ function unwrapHarnessPrompt(text) {
     .replace(/^<skill-bridge>[\s\S]*?<\/skill-bridge>\s*/i, '');
 }
 
-const SKILL_META_RE = /(?:(?:这个|该|当前|本|此)\s*(?:skill|技能|hook|钩子|扩展|插件|脚本|提示词优化器)|SKILL\.md|\b(?:this|the)\s+(?:skill|hook|extension|plugin|script|repo|readme|prompt-optimizer)\b|^(?:(?:还有|有|存在|哪里有)(?:什么|啥)?问题|(?:看下|看看|看一下)?(?:是否)?还?有(?:什么|哪些)?值得(?:优化|改进)的地方|为什么(?:没触发|不触发|会触发|没生效|不生效|老是|总是)|(?:怎么|如何)(?:用|安装|配置|工作|触发|关闭|开启|修复|优化)|(?:审查|检查|修复|优化|改进|重构|调试)(?:一下)?(?:这个|该|当前|本)?\s*(?:skill|技能|hook|钩子|扩展|插件|脚本)|what(?:'s| is) wrong|any (?:issues?|bugs?|problems?)|how does (?:this|it) work|why (?:didn't|did|doesn't|isn't) (?:this|it)|(?:review|audit|inspect|debug|fix|edit|update|refactor|improve)\s+(?:this|the|your|its)?\s*(?:skill|hook|extension|plugin|script|prompt-optimizer)\b))/i;
+const SKILL_META_RE = /(?:(?:这个|该|当前|本|此)\s*(?:skill|技能|hook|钩子|扩展|插件|脚本|提示词优化器)|SKILL\.md|\b(?:this|the)\s+(?:skill|hook|extension|plugin|script|repo|readme|prompt-optimizer)\b|^(?:(?:还有|有|存在|哪里有)(?:什么|啥)?问题|(?:看下|看看|看一下)?(?:是否)?还?有(?:什么|哪些)?值得(?:优化|改进)的地方|为什么(?:没触发|不触发|会触发|没生效|不生效|老是|总是)|(?:怎么|如何)(?:用|安装|配置|工作|触发|关闭|开启|修复|优化)|(?:审查|检查|修复|优化|改进|重构|调试)(?:一下)?(?:这个|该|当前|本)?\s*(?:skill|技能|hook|钩子|扩展|插件|脚本)|what(?:'s| is) wrong|any (?:issues?|bugs?|problems?)|how does (?:this|it) work|why (?:didn't|did|doesn't|isn't) (?:this|it)|(?:review|audit|inspect|debug|fix|edit|update|refactor|improve)(?:\s+(?:this|the|your|its))?\s+(?:skill|hook|extension|plugin|script|prompt-optimizer)\b))/i;
 
 function isSkillMetaRequest(argText) {
   return SKILL_META_RE.test(String(argText || '').trim());
@@ -242,7 +242,7 @@ function pendingReplyInstruction(skillPath) {
 }
 
 function batchSections(text) {
-  const references = [...text.matchAll(/(?:批次(?:编号)?\s*(?:是|为|[:：#])?\s*|\bbatch(?:\s+id)?\s*[:#]?\s*)`?([0-9]+)`?/gi)];
+  const references = [...text.matchAll(/(?:批次(?:编号)?(?:\s*(?:是|为|[:：#]))?\s*|\bbatch(?:\s+id)?(?:\s*[:#])?\s*)`?([0-9]+)`?/gi)];
   const sections = new Map();
   for (const [index, reference] of references.entries()) {
     const id = reference[1];
@@ -265,7 +265,7 @@ function filterFailureMention(status, offset, text) {
 
 function verificationProse(text) {
   // A quoted phrase can be a live status value, or just wording discussed in the report.
-  const quoted = /“[^”\n]*”|「[^」\n]*」|‘[^’\n]*’|"[^"\n]*"|\x60[^\x60\n]*\x60|'[^'\n]*'/g;
+  const quoted = /“[^“”\n]*”|「[^「」\n]*」|‘[^‘’\n]*’|"[^"\n]*"|\x60[^\x60\n]*\x60|'[^'\n]*'/g;
   return text.replace(/^[ \t]*>.*$/gm, '')
     .replace(/按(?:要求|约定)未(?:验证|实测)/g, ' ')
     .replace(/(?:原|历史|以往)(?:验收|测试|检查)?的?\s*\d+\s*(?:条|项|个)失败(?:记录|样本|案例)/g, ' ')
@@ -293,7 +293,7 @@ function hasFinding(prose) {
   const lines = prose.replace(/\*\*/g, '').replace(/\r?\n[ \t]*(?=(?:复测|重测)(?:已)?(?:全部|均)?通过)/g, '');
   return lines.split('\n').some(line => {
     const current = line.split(resolved).at(-1)
-      .replace(/(?<!\d)(?:0|零)\s*(?:项|条|个|例)?\s*(?:测试|验收|审查|检查|用例)?\s*(?:失败|未通过)/g, '');
+      .replace(/(?<!\d)(?:0|零)(?:\s*(?:项|条|个|例))?(?:\s*(?:测试|验收|审查|检查|用例))?\s*(?:失败|未通过)/g, '');
     const activeImpact = [...current.matchAll(impact)].some(m => filterFailureMention(m[0], m.index, current) !== ' ');
     return activeImpact || blocker.test(current) || FAILED_CHECK_RE.test(current) || review.test(current) || recurring.test(current) || unknown.test(current) ||
       current.split(/[。；]/).some(s => /(?:尚缺|仍缺|还缺)/.test(s) && /证据|回执|日志/.test(s));
@@ -335,7 +335,7 @@ function nextReason(reply) {
   const missingExplanation = batchSections(text).some((part) =>
     knownInputs.test(part) && emptyResult.test(part) && !explainedResult.test(part)
   );
-  const pendingCheck = /(?:未做|还没做|尚未完成)[^。；\n]{0,30}(?:验收|回归测试|审查)|(?:不能|无法)区分[^。\n]+。[^\n]{0,35}(?:建议|需要)[^。\n]{0,40}(?:核对|确认)|\b(?:not yet|still need(?:s)? to) (?:verify|validate|run (?:the )?(?:tests|review))\b/i;
+  const pendingCheck = /(?:未做|还没做|尚未完成)[^。；\n]{0,30}(?:验收|回归测试|审查)|(?:不能|无法)区分[^。\n]{1,160}。[^\n]{0,35}(?:建议|需要)[^。\n]{0,40}(?:核对|确认)|\b(?:not yet|still need(?:s)? to) (?:verify|validate|run (?:the )?(?:tests|review))\b/i;
   const openStep = /(?:还没|未|仍待|尚待|有待)(?:完成)?(?:证明|证实|验证|实测|在(?:浏览器|真机)实操)|\b(?:remains? unverified|not (?:yet )?(?:verified|tested))\b/i;
   const prose = verificationProse(text);
   // A request to choose can be inline or precede a list and closing notes.
