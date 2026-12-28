@@ -1,5 +1,94 @@
 'use strict';
 
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const BYPASS_PREFIX_RE = /^(?:(?:raw|原文|直接)\s*[:：]|(?:不优化|跳过优化)(?:\s*[:：]|\s|$))/i;
+// Skip bare single-token /skill, @mention, $skill calls and built-in host control commands,
+// but let `/skill <task body>` or `@file <task body>` pass through to the router.
+const CONTROL_CMD_RE = /^\/(?:compact|clear|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?(?=\s+(?:lite|full|ultra|off|status)\s*$))(?:\s|$)/i;
+
+function isControlCommand(text, extraRe) {
+  return /^[/@$][^\s]+$/.test(text) || CONTROL_CMD_RE.test(text) || Boolean(extraRe && extraRe.test(text));
+}
+
+function isConfigArg(argText) {
+  const lower = String(argText || '').trim().toLowerCase();
+  return !lower || lower === 'on' || lower === 'off' || lower === 'status' ||
+    lower === 'default on' || lower === 'default off' ||
+    lower === 'next on' || lower === 'next off' ||
+    lower === 'next default on' || lower === 'next default off';
+}
+
+function atomicWrite(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, content, 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch (cleanupErr) {
+      if (cleanupErr && cleanupErr.code !== 'ENOENT') {
+        process.stderr.write(`prompt-optimizer: could not clean temp file (${cleanupErr.code || cleanupErr.name})\n`);
+      }
+    }
+    throw error;
+  }
+}
+
+function readModeFile(file, fallback = 'on') {
+  try {
+    const mode = fs.readFileSync(file, 'utf8').trim().toLowerCase();
+    if (mode === 'on' || mode === 'off') return mode;
+  } catch (error) {
+    if (error && error.code !== 'ENOENT') {
+      process.stderr.write(`prompt-optimizer: could not read settings (${error.code || error.name})\n`);
+    }
+  }
+  return fallback;
+}
+
+function writeConfig(file, content) {
+  try {
+    atomicWrite(file, content);
+    return true;
+  } catch (error) {
+    process.stderr.write(`prompt-optimizer: could not save settings (${(error && (error.code || error.name)) || 'Error'})\n`);
+    return false;
+  }
+}
+
+function maybePruneStateDir(dir, stateTtlMs, pruneIntervalMs) {
+  try {
+    const marker = path.join(dir, '.last-prune');
+    const now = Date.now();
+    try {
+      const st = fs.statSync(marker);
+      if (now - st.mtimeMs < pruneIntervalMs) return;
+    } catch (statErr) {
+      if (statErr && statErr.code !== 'ENOENT') return;
+    }
+    atomicWrite(marker, String(now));
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^(?:(?:[a-z]+-)?session-|turn-)[0-9a-f]+\.json(?:\.tmp-\d+(?:-[0-9a-f]+)?)?$/i.test(name)) continue;
+      const full = path.join(dir, name);
+      try {
+        const st = fs.statSync(full);
+        if (now - st.mtimeMs > stateTtlMs) fs.unlinkSync(full);
+      } catch (unlinkErr) {
+        if (unlinkErr && unlinkErr.code !== 'ENOENT') continue;
+      }
+    }
+  } catch (pruneErr) {
+    if (pruneErr && pruneErr.code !== 'ENOENT') {
+      process.stderr.write(`prompt-optimizer: could not prune state dir (${pruneErr.code || pruneErr.name})\n`);
+    }
+  }
+}
+
 const OMIT_NEXT_RE = /(?:不要|不用|无需|不必|不需要|禁止)再?(?:给我?|给出|提供|附上?|添加|写|输出)\s*(?:任何\s*)?(?:建议|(?:下一步|后续)的?(?:建议|指令|提示词))|\b(?:no|omit|skip|(?:do not|don['’]t) (?:add|include|give|provide))\s+(?:any\s+)?(?:suggestions?|next[ -]step|follow[ -]up)\b/i;
 const STRICT_REPLY_RE = /^(?:请?(?:只|仅)(?:输出|返回|回复|回答)(?![了过的])|verdict[- ]only\b|(?:please )?(?:only (?:output|return|reply|respond)|(?:output|return|reply|respond) only)\b)/i;
 const OPTIMIZER_HEADING_RE = /^#{2,4}\s*(?:优化后的提问|优化后的提示词|Optimized Prompt)(?:$|[\s:：\-—(（])/i;
@@ -274,4 +363,8 @@ function nextReason(reply) {
   ].filter(Boolean).join('\n');
 }
 
-module.exports = { OMIT_NEXT_RE, shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction, nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason };
+module.exports = {
+  BYPASS_PREFIX_RE, CONTROL_CMD_RE, isControlCommand, isConfigArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
+  OMIT_NEXT_RE, shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
+  nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
+};

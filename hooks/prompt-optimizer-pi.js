@@ -3,19 +3,17 @@
 // Works both as a standalone file in ~/.pi/agent/extensions/prompt-optimizer.js
 // and as a Pi package entry via package.json (`"extensions": ["./hooks/prompt-optimizer-pi.js"]`).
 
-const crypto = require('crypto');
 const fs = require('fs');
 const {
+  BYPASS_PREFIX_RE, isControlCommand, isConfigArg, atomicWrite, readModeFile,
   shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
   nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
 } = require('./prompt-optimizer-policy.cjs');
 const os = require('os');
 const path = require('path');
 
-const BYPASS_PREFIX_RE = /^(?:(?:raw|原文|直接)\s*[:：]|(?:不优化|跳过优化)(?:\s*[:：]|\s|$))/i;
-// Skip bare single-token /skill, @mention, $skill calls and built-in host/Pi control commands,
-// but let `/skill:name <task body>`, `/skill <task body>` or `@file <task body>` pass through.
-const CONTROL_CMD_RE = /^\/(?:compact|clear|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?(?=\s+(?:lite|full|ultra|off|status)\s*$)|reload|settings|tree|fork|clone|new|name|export|share|session|hotkeys|changelog|copy|thinking|theme|scoped-models|debug)(?:\s|$)/i;
+// Skip Pi-specific built-in control commands in addition to the shared host commands.
+const PI_CONTROL_CMD_RE = /^\/(?:reload|settings|tree|fork|clone|new|name|export|share|session|hotkeys|changelog|copy|thinking|theme|scoped-models|debug)(?:\s|$)/i;
 const MACHINE_RE = /^\s*(?:<\\?~?(?:hook_prompt|system-reminder|task-notification|cross-session-message|side-sessions-event|ci-monitor-event|send_user_message_question_reply)\b|\[(?:KROUTER_PROACTIVE|LMEMORY_PROACTIVE|PROMPT-OPTIMIZER)\b)/i;
 const BARE_SKILL_BLOCK_RE = /^<skill\b[^>]*>[\s\S]*?<\/skill>\s*$/i;
 const RAW_INPUT_TTL_MS = 30000;
@@ -29,36 +27,6 @@ function getStateRoot() {
 
 function defaultModeFile() {
   return path.join(getStateRoot(), 'default-mode.txt');
-}
-
-function atomicWrite(file, content) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  try {
-    fs.writeFileSync(tmp, content, 'utf8');
-    fs.renameSync(tmp, file);
-  } catch (error) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch (cleanupErr) {
-      if (cleanupErr && cleanupErr.code !== 'ENOENT') {
-        process.stderr.write(`prompt-optimizer: could not clean temp file (${cleanupErr.code || cleanupErr.name})\n`);
-      }
-    }
-    throw error;
-  }
-}
-
-function readModeFile(file) {
-  try {
-    const mode = fs.readFileSync(file, 'utf8').trim().toLowerCase();
-    if (mode === 'on' || mode === 'off') return mode;
-  } catch (error) {
-    if (error && error.code !== 'ENOENT') {
-      process.stderr.write(`prompt-optimizer: could not read settings (${error.code || error.name})\n`);
-    }
-  }
-  return 'on';
 }
 
 function readDefaultMode() {
@@ -85,8 +53,8 @@ function writeNextDefaultMode(mode) {
   return normalized;
 }
 
-function isControlCommand(text) {
-  return /^[/@$][^\s]+$/.test(text) || CONTROL_CMD_RE.test(text);
+function isPiControlCommand(text) {
+  return isControlCommand(text, PI_CONTROL_CMD_RE);
 }
 
 function classifyNonTask(text) {
@@ -115,9 +83,7 @@ function resolveSkillPath(event) {
     path.resolve(__dirname, '..', 'SKILL.md'),
   ];
   for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate)) return candidate;
-    } catch (_) {}
+    if (fs.existsSync(candidate)) return candidate;
   }
   return path.join(os.homedir(), '.agents', 'skills', 'prompt-optimizer', 'SKILL.md');
 }
@@ -257,14 +223,6 @@ function injectSection(event, text) {
 
 function parsePromptOptimizerCmd(text) {
   return String(text || '').match(/^(?:\/skill:|[/@$])prompt-optimizer(?:[:：]prompt-optimizer)?(?:\s+([\s\S]*))?$/i);
-}
-
-function isConfigArg(argText) {
-  const lower = String(argText || '').trim().toLowerCase();
-  return !lower || lower === 'on' || lower === 'off' || lower === 'status' ||
-    lower === 'default on' || lower === 'default off' ||
-    lower === 'next on' || lower === 'next off' ||
-    lower === 'next default on' || lower === 'next default off';
 }
 
 function formatConfigInstruction(argText, effective) {
@@ -508,7 +466,7 @@ function promptOptimizerExtension(pi) {
       }
     }
 
-    if (rawText && !hasImages && (isControlCommand(rawText) || BARE_SKILL_BLOCK_RE.test(rawText))) {
+    if (rawText && !hasImages && (isPiControlCommand(rawText) || BARE_SKILL_BLOCK_RE.test(rawText))) {
       explicitConfirmChain = false;
       clearSection(event);
       return;
@@ -574,7 +532,7 @@ Object.assign(promptOptimizerExtension, {
   looksLikeOptimizedPrompt,
   classifyNonTask,
   shouldSkipNonTask,
-  isControlCommand,
+  isControlCommand: isPiControlCommand,
   gateInstruction: (explicit, skill = resolveSkillPath(), ...args) => gateInstruction(explicit, skill, ...args),
   nextStepInstruction: (skill = resolveSkillPath()) => nextStepInstruction(skill),
   pendingReplyInstruction: (skill = resolveSkillPath()) => pendingReplyInstruction(skill),

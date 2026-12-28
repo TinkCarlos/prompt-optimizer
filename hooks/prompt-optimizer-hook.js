@@ -5,6 +5,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const {
+  BYPASS_PREFIX_RE, isControlCommand, isConfigArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
   shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
   nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
 } = require('./prompt-optimizer-policy.cjs');
@@ -17,27 +18,11 @@ const DEFAULT_NEXT_MODE = 'on';
 const DEFAULT_SKILL = path.join(os.homedir(), '.' + HOST, 'skills', 'prompt-optimizer', 'SKILL.md');
 const SKILL_PATH = process.env.PROMPT_OPTIMIZER_SKILL_PATH || DEFAULT_SKILL;
 
-const BYPASS_PREFIX_RE = /^(?:(?:raw|原文|直接)\s*[:：]|(?:不优化|跳过优化)(?:\s*[:：]|\s|$))/i;
-// Skip bare single-token /skill, @mention, $skill calls and built-in host control commands,
-// but let `/skill <task body>` or `@file <task body>` pass through to the router.
-const CONTROL_CMD_RE = /^\/(?:compact|clear|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?(?=\s+(?:lite|full|ultra|off|status)\s*$))(?:\s|$)/i;
 const MACHINE_RE = /^\s*(?:<\\?~?(?:hook_prompt|system-reminder|task-notification|cross-session-message|side-sessions-event|ci-monitor-event|send_user_message_question_reply)\b|\[(?:KROUTER_PROACTIVE|LMEMORY_PROACTIVE|PROMPT-OPTIMIZER)\b)/i;
 const STATE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const MAX_TRANSCRIPT_SCAN_BYTES = 64 * 1024 * 1024;
 const TRANSCRIPT_CHUNK_BYTES = 4 * 1024 * 1024;
-
-function isControlCommand(text) {
-  return /^[/@$][^\s]+$/.test(text) || CONTROL_CMD_RE.test(text);
-}
-
-function isConfigArg(argText) {
-  const lower = String(argText || '').trim().toLowerCase();
-  return !lower || lower === 'on' || lower === 'off' || lower === 'status' ||
-    lower === 'default on' || lower === 'default off' ||
-    lower === 'next on' || lower === 'next off' ||
-    lower === 'next default on' || lower === 'next default off';
-}
 
 function out(obj) {
   if (obj) process.stdout.write(JSON.stringify(obj) + '\n');
@@ -47,43 +32,12 @@ function hashId(id) {
   return crypto.createHash('sha256').update(String(id || 'default')).digest('hex').slice(0, 16);
 }
 
-function atomicWrite(file, content) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp-' + process.pid;
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, file);
-}
-
-function maybePruneStateDir(dir) {
-  try {
-    const marker = path.join(dir, '.last-prune');
-    const now = Date.now();
-    try {
-      const st = fs.statSync(marker);
-      if (now - st.mtimeMs < PRUNE_INTERVAL_MS) return;
-    } catch (_) {}
-    atomicWrite(marker, String(now));
-    for (const name of fs.readdirSync(dir)) {
-      if (!/^(?:(?:[a-z]+-)?session-|turn-)[0-9a-f]+\.json(?:\.tmp-\d+)?$/i.test(name)) continue;
-      const full = path.join(dir, name);
-      try {
-        const st = fs.statSync(full);
-        if (now - st.mtimeMs > STATE_TTL_MS) fs.unlinkSync(full);
-      } catch (_) {}
-    }
-  } catch (_) {}
-}
-
 function defaultModeFile() {
   return path.join(STATE_ROOT, 'default-mode.txt');
 }
 
 function readDefaultMode() {
-  try {
-    const m = fs.readFileSync(defaultModeFile(), 'utf8').trim().toLowerCase();
-    if (m === 'on' || m === 'off') return m;
-  } catch (_) {}
-  return 'on';
+  return readModeFile(defaultModeFile());
 }
 
 function nextDefaultModeFile() {
@@ -91,11 +45,7 @@ function nextDefaultModeFile() {
 }
 
 function readNextDefaultMode() {
-  try {
-    const m = fs.readFileSync(nextDefaultModeFile(), 'utf8').trim().toLowerCase();
-    if (m === 'on' || m === 'off') return m;
-  } catch (_) {}
-  return DEFAULT_NEXT_MODE;
+  return readModeFile(nextDefaultModeFile(), DEFAULT_NEXT_MODE);
 }
 
 function sessionFile(sessionId) {
@@ -119,16 +69,6 @@ function readSession(sessionId) {
   return { mode: null, nextMode: null, confirmedOptimizerReply: false, explicitRewrite: false, confirmationTurn: '', suppressNext: false };
 }
 
-function writeConfig(file, content) {
-  try {
-    atomicWrite(file, content);
-    return true;
-  } catch (error) {
-    process.stderr.write('prompt-optimizer: could not save settings (' + (error.code || error.name) + ')\n');
-    return false;
-  }
-}
-
 function writeSession(sessionId, state) {
   const saved = writeConfig(sessionFile(sessionId), JSON.stringify({
     mode: state.mode === 'on' || state.mode === 'off' ? state.mode : null,
@@ -138,7 +78,7 @@ function writeSession(sessionId, state) {
     ...(state.confirmationTurn ? { confirmationTurn: state.confirmationTurn } : {}),
     ...(state.suppressNext ? { suppressNext: true } : {}),
   }));
-  if (saved) maybePruneStateDir(STATE_ROOT);
+  if (saved) maybePruneStateDir(STATE_ROOT, STATE_TTL_MS, PRUNE_INTERVAL_MS);
   return saved;
 }
 
@@ -325,7 +265,7 @@ function outputUserPrompt(payload, primary, includeNext, routerLast = false) {
         generation: crypto.randomUUID(),
       };
       atomicWrite(mark, JSON.stringify(turn));
-      maybePruneStateDir(STATE_ROOT);
+      maybePruneStateDir(STATE_ROOT, STATE_TTL_MS, PRUNE_INTERVAL_MS);
     } catch (error) {
       process.stderr.write('prompt-optimizer: cannot record turn (' + (error.code || error.name) + ')\n');
     }
