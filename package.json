@@ -5,7 +5,8 @@
   "keywords": ["pi-package", "agent-skills", "prompt-optimizer"],
   "license": "MIT",
   "scripts": {
-    "test": "node tests/test-hook.js && node tests/test-cross-host-hook.js && node --test tests/test-codex-stop-hook.js tests/test-config-write.js tests/test-policy-fuzz.js && node tests/test-pi-extension.js",
+    "test": "node tests/test-hook.js && node tests/test-cross-host-hook.js && node --test tests/test-codex-stop-hook.js tests/test-config-write.js tests/test-policy-fuzz.js tests/test-check-installed-policy.js && node tests/test-pi-extension.js",
+    "check:installed": "node scripts/check-installed-policy.js",
     "test:eval": "python3 -B tests/test-eval-quality.py"
   },
   "pi": {
