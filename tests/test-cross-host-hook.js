@@ -383,6 +383,18 @@ try {
     'SKILL.md holds all pointer-referenced routing, ONE_GAP, terminology and next-step rules within size budget'
   );
 
+  const alwaysOnText = fs.readFileSync(path.join(__dirname, '..', 'hooks', 'always-on.md'), 'utf8');
+  assert(
+    Buffer.byteLength(alwaysOnText) <= 1600 &&
+    !alwaysOnText.includes('symptoms require technical disambiguation') &&
+    !alwaysOnText.includes('frustrated messages carrying concrete bug/requirement details') &&
+    !alwaysOnText.includes('symptoms without checks') &&
+    alwaysOnText.includes('REWRITE only if the goal or scope is open') &&
+    alwaysOnText.includes('target or intended outcome remains unclear') &&
+    skillText.includes('`/prompt-optimizer on|off|status|default on|default off|next on|next off|next default on|next default off`'),
+    'hooks/always-on.md stays aligned with SKILL.md review/symptom rules and size budget'
+  );
+
   context('claude', { session_id: 's-claude-skill-aware', prompt: '/prompt-optimizer next on' });
   const claudeSkillAware = context('claude', { session_id: 's-claude-skill-aware', prompt: '帮我重新设计登录页' });
   assert(

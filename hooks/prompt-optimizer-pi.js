@@ -3,6 +3,7 @@
 // Works both as a standalone file in ~/.pi/agent/extensions/prompt-optimizer.js
 // and as a Pi package entry via package.json (`"extensions": ["./hooks/prompt-optimizer-pi.js"]`).
 
+const crypto = require('crypto');
 const fs = require('fs');
 const {
   shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
@@ -32,17 +33,36 @@ function defaultModeFile() {
 
 function atomicWrite(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, file);
+  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, content, 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch (cleanupErr) {
+      if (cleanupErr && cleanupErr.code !== 'ENOENT') {
+        process.stderr.write(`prompt-optimizer: could not clean temp file (${cleanupErr.code || cleanupErr.name})\n`);
+      }
+    }
+    throw error;
+  }
+}
+
+function readModeFile(file) {
+  try {
+    const mode = fs.readFileSync(file, 'utf8').trim().toLowerCase();
+    if (mode === 'on' || mode === 'off') return mode;
+  } catch (error) {
+    if (error && error.code !== 'ENOENT') {
+      process.stderr.write(`prompt-optimizer: could not read settings (${error.code || error.name})\n`);
+    }
+  }
+  return 'on';
 }
 
 function readDefaultMode() {
-  try {
-    const mode = fs.readFileSync(defaultModeFile(), 'utf8').trim().toLowerCase();
-    if (mode === 'on' || mode === 'off') return mode;
-  } catch (_) {}
-  return 'on';
+  return readModeFile(defaultModeFile());
 }
 
 function writeDefaultMode(mode) {
@@ -56,11 +76,7 @@ function nextDefaultModeFile() {
 }
 
 function readNextDefaultMode() {
-  try {
-    const mode = fs.readFileSync(nextDefaultModeFile(), 'utf8').trim().toLowerCase();
-    if (mode === 'on' || mode === 'off') return mode;
-  } catch (_) {}
-  return 'on';
+  return readModeFile(nextDefaultModeFile());
 }
 
 function writeNextDefaultMode(mode) {
@@ -327,7 +343,7 @@ function promptOptimizerExtension(pi) {
         pi.appendEntry(ENTRY_TYPE, { mode });
       }
     } catch (error) {
-      return `Could not save settings (${error.code || error.name}).`;
+      return `Could not save settings (${(error && (error.code || error.name)) || 'Error'}).`;
     }
   }
 
