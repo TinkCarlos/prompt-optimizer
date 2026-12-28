@@ -1,5 +1,5 @@
 {
-  "description": "Behavioral evaluation cases for SKILL.md (routing accuracy, layperson-to-domain translation, hard-entity fidelity, multi-turn follow-ups, and next-step silence).",
+  "description": "Behavioral evaluation cases for SKILL.md (routing accuracy, layperson-to-domain translation, hard-entity fidelity, multi-turn follow-ups, and next-step suggestions).",
   "cases": [
     {
       "id": "skip-venting",
@@ -73,12 +73,12 @@
       ]
     },
     {
-      "id": "next-step-silent-on-complete",
+      "id": "next-step-after-complete-answer",
       "category": "next-step",
       "context": ["User asked a self-contained question: which file defines resolveModes?"],
       "user_input": "which file defines resolveModes?",
       "expected_route": "SKIP",
-      "assertions": ["Omits the --- next-step suggestion block completely"]
+      "assertions": ["Answers directly, then appends exactly one relevant prompt after ---", "Suggests a use of resolveModes without repeating the lookup or inventing a problem"]
     },
     {
       "id": "next-step-handoff",
@@ -280,6 +280,7 @@
       "expected_route": "REWRITE",
       "assertions": [
         "Chooses REWRITE instead of auto-SKIP despite Jenkins pipeline already being in conversation context",
+        "Keeps 十几二十分钟 as the reported current duration and 一般几分钟就够了 as the user's target, without inventing exact thresholds or measured results",
         "Grounds the rewrite in the current Jenkins pipeline, asks to baseline stage durations first, and requires measurable before/after build time verification"
       ]
     },

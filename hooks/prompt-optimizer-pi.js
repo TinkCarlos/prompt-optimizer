@@ -5,7 +5,7 @@
 
 const fs = require('fs');
 const {
-  OMIT_NEXT_RE, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
+  shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
   nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
 } = require('./prompt-optimizer-policy.cjs');
 const os = require('os');
@@ -17,7 +17,6 @@ const BYPASS_PREFIX_RE = /^(?:(?:raw|原文|直接)\s*[:：]|(?:不优化|跳过
 const CONTROL_CMD_RE = /^\/(?:compact|clear|hooks?|help|status|model|models|config|permissions|mcp|memory|plugins?|login|logout|resume|rewind|rename|cost|doctor|init|exit|quit|ponytail(?:[:：][\w-]+)?(?=\s+(?:lite|full|ultra|off|status)\s*$)|reload|settings|tree|fork|clone|new|name|export|share|session|hotkeys|changelog|copy|thinking|theme|scoped-models|debug)(?:\s|$)/i;
 const MACHINE_RE = /^\s*(?:<\\?~?(?:hook_prompt|system-reminder|task-notification|cross-session-message|side-sessions-event|ci-monitor-event|send_user_message_question_reply)\b|\[(?:KROUTER_PROACTIVE|LMEMORY_PROACTIVE|PROMPT-OPTIMIZER)\b)/i;
 const BARE_SKILL_BLOCK_RE = /^<skill\b[^>]*>[\s\S]*?<\/skill>\s*$/i;
-const SKILL_META_RE = /(?:(?:这个|该|当前|本|此)\s*(?:skill|技能|hook|钩子|扩展|插件|脚本|提示词优化器)|SKILL\.md|\b(?:this|the)\s+(?:skill|hook|extension|plugin|script|repo|readme|prompt-optimizer)\b|^(?:(?:还有|有|存在|哪里有)(?:什么|啥)?问题|为什么(?:没触发|不触发|会触发|没生效|不生效|老是|总是)|(?:怎么|如何)(?:用|安装|配置|工作|触发|关闭|开启|修复|优化)|(?:审查|检查|修复|优化|改进|重构|调试)(?:一下)?(?:这个|该|当前|本)?\s*(?:skill|技能|hook|钩子|扩展|插件|脚本)|what(?:'s| is) wrong|any (?:issues?|bugs?|problems?)|how does (?:this|it) work|why (?:didn't|did|doesn't|isn't) (?:this|it)|(?:review|audit|inspect|debug|fix|edit|update|refactor|improve)\s+(?:this|the|your|its)?\s*(?:skill|hook|extension|plugin|script|prompt-optimizer)\b))/i;
 const RAW_INPUT_TTL_MS = 30000;
 const MAX_PENDING_EXPLICIT = 20;
 const SECTION_KEY = 'prompt_optimizer';
@@ -48,9 +47,7 @@ function readDefaultMode() {
 
 function writeDefaultMode(mode) {
   const normalized = mode === 'off' ? 'off' : 'on';
-  try {
-    atomicWrite(defaultModeFile(), normalized);
-  } catch (_) {}
+  atomicWrite(defaultModeFile(), normalized);
   return normalized;
 }
 
@@ -68,63 +65,12 @@ function readNextDefaultMode() {
 
 function writeNextDefaultMode(mode) {
   const normalized = mode === 'off' ? 'off' : 'on';
-  try {
-    atomicWrite(nextDefaultModeFile(), normalized);
-  } catch (_) {}
+  atomicWrite(nextDefaultModeFile(), normalized);
   return normalized;
 }
 
 function isControlCommand(text) {
   return /^[/@$][^\s]+$/.test(text) || CONTROL_CMD_RE.test(text);
-}
-
-function isSkillMetaRequest(argText) {
-  return SKILL_META_RE.test(String(argText || '').trim());
-}
-
-const PROMPT_ARTIFACT_TAIL_RE = /^(?:[-_./]|的?\s*(?:模块|模板|脚本|函数|组件|文件|路由|逻辑|代码|工程|系统|流程|管线|仓库|目录|技能|插件|扩展|钩子|工具|接口|配置|样式|页面|优化器|生成器|构建器|解析器|里|中)|\s+(?:optimizer|builder|template|router|hook|skill|file|function|module|logic|system|pipeline|component|script|code|workflow|handler|helper|parser|config|schema|engine|generator|extension|plugin|in\s+(?:[`'"./~]|[\w-]+\/|\S+\.\w{1,6}\b|the\s+(?:repo|codebase|file|module|hook|skill|script))|at\b|from\b|under\b|inside\b))/i;
-
-function isOptimizeOnly(text, explicit = false) {
-  const head = String(text || '').slice(0, 260);
-  const sepMatch = /[:：\r\n]/.exec(head);
-  const leadBeforePastedPrompt = (sepMatch ? head.slice(0, sepMatch.index) : head).trim();
-  const hasBodyAfterSep = Boolean(sepMatch && String(text || '').slice(sepMatch.index + sepMatch[0].length).trim());
-  if (!leadBeforePastedPrompt || leadBeforePastedPrompt.length > 240) return false;
-  if (!explicit && !hasBodyAfterSep) return false;
-
-  const rewrittenOutputOnly = /^(?:(?:但|并|且|然后|同时)?\s*)?(?:(?:请|麻烦)?\s*(?:只|仅)(?:需|需要)?(?:要|给(?:我|出)?|输出|返回|提供)\s*(?:优化|改写|重写|润色)后(?:的)?\s*(?:提示词|prompt)(?:\s*(?:纯正文|正文|文本|内容))?(?:即可|就行|就好)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:(?:just|only)\s+(?:give(?:\s+me)?|return|output|provide)|(?:give(?:\s+me)?|return|output|provide)\s+only)\s+(?:the\s+)?(?:rewritten|optimized|revised|polished)\s+prompt(?:\s+(?:text|body))?(?:\s+only)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:give(?:\s+me)?|return|output|provide)\s+(?:the\s+)?(?:rewritten|optimized|revised|polished)\s+prompt(?:\s+(?:text|body))?\s+only)$/i;
-  const inContextOutputOnly = /^(?:(?:但|并|且|然后|同时)?\s*)?(?:(?:请|麻烦)?\s*(?:只|仅)(?:需|需要)?(?:要|给(?:我|出)?|输出|返回|提供)\s*(?:(?:优化|改写|重写|润色)后(?:的)?\s*)?(?:提示词|prompt|纯正文|正文|文本)(?:即可|就行|就好)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:(?:just|only)\s+(?:give(?:\s+me)?|return|output|provide)|(?:give(?:\s+me)?|return|output|provide)\s+only)\s+(?:the\s+)?(?:(?:rewritten|optimized|revised|polished)\s+)?prompt(?:\s+(?:text|body))?(?:\s+only)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:give(?:\s+me)?|return|output|provide)\s+(?:the\s+)?(?:(?:rewritten|optimized|revised|polished)\s+)?prompt(?:\s+(?:text|body))?\s+only)$/i;
-  const standaloneOnly = /^(?:(?:请|麻烦)?(?:帮我)?\s*(?:只|仅)(?:优化|改写|重写|润色)(?:一下)?\s*(?:[，,、]\s*)?(?:但|并)?(?:不|别|不要|不用|无需)(?:去|实际)?执行|(?:please\s+)?(?:(?:optimi[sz]e|rewrite)-only|(?:just|only)\s+(?:optimi[sz]e|rewrite)\s*[，,]\s*(?:do not|don['’]t|without|no)\s+(?:actually\s+)?(?:execut(?:e|ing|ion)|run(?:ning)?)))$/i;
-  const explicitClauseOnly = /^(?:(?:请|麻烦)?(?:帮我)?\s*(?:只|仅)(?:优化|改写|重写|润色)(?:一下)?|(?:optimi[sz]e|rewrite)(?:[ -]only)?)$/i;
-  const noExecution = /^(?:(?:但|并|且|然后|同时)?\s*(?:(?:先)?(?:不要|不必|不用|无需|不|别)(?:去|实际)?执行)(?:\s*(?:它|这个任务|任何操作|任务))?|(?:(?:but|and)\s+)?(?:(?:do not|don['’]t|never|without|no)\s+(?:actually\s+)?(?:execut(?:e|ing|ion)|run(?:ning)?|carry(?:ing)?\s+(?:it\s+)?out|act(?:ing)?\s+on)|(?:for\s+me|(?:just\s+|only\s+)?(?:return|output|give(?:\s+me)?|provide|show)\s+(?:it|(?:the\s+)?(?:(?:optimized|rewritten|revised|polished)\s+)*prompt(?:\s+text)?))\s+without\s+(?:actually\s+)?(?:execut(?:e|ing)|run(?:ning)?))(?:\s+(?:it|this|that|anything|the\s+(?:task|prompt)))?)$/i;
-
-  if (rewrittenOutputOnly.test(leadBeforePastedPrompt)) return true;
-  if (explicit && hasBodyAfterSep && inContextOutputOnly.test(leadBeforePastedPrompt)) return true;
-  if (standaloneOnly.test(leadBeforePastedPrompt)) return true;
-  const splitClauses = (s) => s.trim().split(/[，,。.!！;；()（）]/).map((part) => part.trim()).filter(Boolean);
-  const leadClauses = splitClauses(leadBeforePastedPrompt);
-  const leadOutputOnly = explicit ? inContextOutputOnly : rewrittenOutputOnly;
-  if (leadClauses.length >= 2 && noExecution.test(leadClauses[0]) && leadOutputOnly.test(leadClauses[1]) && leadClauses.slice(2).every((part) => noExecution.test(part) || leadOutputOnly.test(part) || explicitClauseOnly.test(part))) return true;
-  if (explicit && (
-    leadClauses.some((part) => /^(?:optimi[sz]e|rewrite)[ -]only$/i.test(part) || standaloneOnly.test(part)) ||
-    (leadClauses.some((part) => explicitClauseOnly.test(part)) && leadClauses.some((part) => noExecution.test(part)))
-  )) return true;
-
-  const zhRewrite = /^(?:(?:请|麻烦|能否|能不能)\s*)?(?:帮我\s*)?(?:只|仅)?(?:需|需要)?\s*(?:(?:优化|改写|重写|润色)(?:一下|一遍)?\s*(?:我(?:们)?[的这]|下面(?:的)?|以下(?:的)?|这[段条个份句则]?|原)?\s*(?:提示词|prompt)|[把将]\s*(?:我(?:们)?[的这]|下面(?:的)?|以下(?:的)?|这[段条个份句则]?|原)?\s*(?:提示词|prompt)\s*(?:优化|改写|重写|润色)(?:一下|一遍)?)(?=$|[，,。.!！;；()（）\s])/i;
-  const enRewrite = /^(?:please\s+)?(?:can you\s+|could you\s+)?(?:help me\s+)?(?:just|only)?\s*(?:(?:optimi[sz]e|rewrite|rephrase|polish|refine|improve|edit)\s+(?:(?:this|that|the|my|our|following|given)\s+)*prompt)(?=$|[，,。.!！;；()（）\s])/i;
-
-  let rewrite = zhRewrite.exec(leadBeforePastedPrompt) || enRewrite.exec(leadBeforePastedPrompt);
-  if (rewrite) {
-    const tail = leadBeforePastedPrompt.slice(rewrite[0].length);
-    if (PROMPT_ARTIFACT_TAIL_RE.test(tail) || /^\s+(?:for|to|so|that|which|when|where|while|if)\b/i.test(tail)) {
-      rewrite = null;
-    }
-  }
-  if (!rewrite) return false;
-
-  const rem = leadBeforePastedPrompt.slice(rewrite[0].length).replace(/^\s*(?:(?:一下|一遍|的内容|的文字)\s*)+/, '').trim();
-  const remClauses = splitClauses(rem);
-  return remClauses.length > 0 && remClauses.every((part) => noExecution.test(part) || inContextOutputOnly.test(part) || explicitClauseOnly.test(part));
 }
 
 function classifyNonTask(text) {
@@ -305,31 +251,26 @@ function isConfigArg(argText) {
     lower === 'next default on' || lower === 'next default off';
 }
 
-function formatConfigInstruction(argText, effective, applyChange) {
+function formatConfigInstruction(argText, effective) {
   const trimmed = String(argText || '').trim();
   const lower = trimmed.toLowerCase();
 
   if (lower === 'off') {
-    if (applyChange) applyChange('session', 'off');
     return '[PROMPT-OPTIMIZER CONFIG] Automatic prompt optimization (rewrite and next-step suggestions) is now OFF for this session. Tell the user briefly (they can re-enable it with `/prompt-optimizer on`, or enable only next-step suggestions with `/prompt-optimizer next on`) and do nothing else.';
   }
   if (lower === 'on') {
-    if (applyChange) applyChange('session', 'on');
     return '[PROMPT-OPTIMIZER CONFIG] Automatic prompt optimization is now ON for this session. Tell the user briefly and do nothing else.';
   }
   if (lower === 'default off' || lower === 'default on') {
     const nextDefault = lower.endsWith('on') ? 'on' : 'off';
-    if (applyChange) applyChange('default', nextDefault);
     return `[PROMPT-OPTIMIZER CONFIG] New sessions will now default to \`${nextDefault}\`. Tell the user briefly and do nothing else.`;
   }
   if (lower === 'next off' || lower === 'next on') {
     const nextMode = lower.endsWith('on') ? 'on' : 'off';
-    if (applyChange) applyChange('nextSession', nextMode);
     return `[PROMPT-OPTIMIZER CONFIG] Post-turn next-step suggestions are now ${nextMode.toUpperCase()} for this session. Tell the user briefly and do nothing else.`;
   }
   if (lower === 'next default off' || lower === 'next default on') {
     const nextDefault = lower.endsWith('on') ? 'on' : 'off';
-    if (applyChange) applyChange('nextDefault', nextDefault);
     return `[PROMPT-OPTIMIZER CONFIG] Post-turn next-step suggestions for new sessions will now default to \`${nextDefault}\`. Tell the user briefly and do nothing else.`;
   }
 
@@ -344,8 +285,6 @@ function formatConfigInstruction(argText, effective, applyChange) {
 }
 
 function promptOptimizerExtension(pi) {
-  let currentMode = readDefaultMode();
-  let currentNextMode = null;
   let pendingExplicitPrompts = [];
   let explicitConfirmChain = false;
   let pendingRawInput = null;
@@ -370,47 +309,33 @@ function promptOptimizerExtension(pi) {
       : [];
   }
 
-  function restoreSessionMode(ctx) {
-    const entries = getEntries(ctx);
-    const state = resolveSessionState(entries);
-    currentMode = state.mode || readDefaultMode();
-    currentNextMode = state.nextMode;
-  }
-
-  function setSessionMode(mode) {
-    const normalized = mode === 'off' ? 'off' : 'on';
-    currentMode = normalized;
-    const preservedNextMode = currentNextMode === 'off' ? 'off' : null;
-    const data = normalized === 'off' ? { mode: normalized, nextMode: preservedNextMode } : { mode: normalized };
-    if (normalized === 'off') currentNextMode = preservedNextMode;
-    if (typeof pi.appendEntry === 'function') {
-      pi.appendEntry(ENTRY_TYPE, data);
-    }
-  }
-
-  function setSessionNextMode(mode) {
-    const normalized = mode === 'off' ? 'off' : 'on';
-    currentNextMode = normalized;
-    if (typeof pi.appendEntry === 'function') {
-      pi.appendEntry(ENTRY_TYPE, { nextMode: normalized });
-    }
-  }
-
-  pi.on('session_start', (_event, ctx) => {
-    pendingExplicitPrompts = [];
-    explicitConfirmChain = false;
-    pendingRawInput = null;
-    restoreSessionMode(ctx);
-  });
-
-  for (const eventName of ['session_tree', 'session_switch', 'session_branch', 'session_compact']) {
-    pi.on(eventName, (_event, ctx) => {
-      if (eventName !== 'session_branch') {
+  function saveConfig(lower, ctx) {
+    const mode = lower.endsWith('on') ? 'on' : 'off';
+    try {
+      if (lower.startsWith('next default ')) {
+        writeNextDefaultMode(mode);
+      } else if (lower.startsWith('default ')) {
+        writeDefaultMode(mode);
+      } else if (lower.startsWith('next ')) {
+        pi.appendEntry(ENTRY_TYPE, { nextMode: mode });
+      } else if (lower === 'off') {
+        const state = resolveSessionState(getEntries(ctx));
+        pi.appendEntry(ENTRY_TYPE, { mode, nextMode: state.nextMode === 'off' ? 'off' : null });
         pendingExplicitPrompts = [];
         explicitConfirmChain = false;
-        pendingRawInput = null;
+      } else if (lower === 'on') {
+        pi.appendEntry(ENTRY_TYPE, { mode });
       }
-      restoreSessionMode(ctx);
+    } catch (error) {
+      return `Could not save settings (${error.code || error.name}).`;
+    }
+  }
+
+  for (const eventName of ['session_start', 'session_tree', 'session_switch', 'session_compact']) {
+    pi.on(eventName, () => {
+      pendingExplicitPrompts = [];
+      explicitConfirmChain = false;
+      pendingRawInput = null;
     });
   }
 
@@ -421,36 +346,31 @@ function promptOptimizerExtension(pi) {
       const trimmed = String(args || '').trim();
       const lower = trimmed.toLowerCase();
 
+      if (isConfigArg(lower)) {
+        const failure = saveConfig(lower, ctx);
+        if (failure) return ctx?.ui?.notify?.('Prompt optimizer: ' + failure, 'error');
+      }
       if (lower === 'off') {
-        setSessionMode('off');
-        pendingExplicitPrompts = [];
-        explicitConfirmChain = false;
         ctx?.ui?.notify?.('Prompt optimizer: OFF for this session (use /prompt-optimizer on, or /prompt-optimizer next on for suggestions only).', 'info');
         return;
       }
       if (lower === 'on') {
-        setSessionMode('on');
         ctx?.ui?.notify?.('Prompt optimizer: ON for this session.', 'info');
         return;
       }
       if (lower === 'default on' || lower === 'default off') {
         const nextDefault = lower.endsWith('on') ? 'on' : 'off';
-        const written = writeDefaultMode(nextDefault);
-        restoreSessionMode(ctx);
-        ctx?.ui?.notify?.(`Prompt optimizer: default for new sessions set to ${written}.`, 'info');
+        ctx?.ui?.notify?.(`Prompt optimizer: default for new sessions set to ${nextDefault}.`, 'info');
         return;
       }
       if (lower === 'next on' || lower === 'next off') {
         const nextMode = lower.endsWith('on') ? 'on' : 'off';
-        setSessionNextMode(nextMode);
         ctx?.ui?.notify?.(`Prompt optimizer next-step suggestions: ${nextMode.toUpperCase()} for this session.`, 'info');
         return;
       }
       if (lower === 'next default on' || lower === 'next default off') {
         const nextDefault = lower.endsWith('on') ? 'on' : 'off';
-        const written = writeNextDefaultMode(nextDefault);
-        restoreSessionMode(ctx);
-        ctx?.ui?.notify?.(`Prompt optimizer next-step suggestions: default for new sessions set to ${written}.`, 'info');
+        ctx?.ui?.notify?.(`Prompt optimizer next-step suggestions: default for new sessions set to ${nextDefault}.`, 'info');
         return;
       }
       if (lower === 'status' || !trimmed) {
@@ -561,25 +481,9 @@ function promptOptimizerExtension(pi) {
     if (cmdMatch) {
       const argText = (cmdMatch[1] || '').trim();
       if (isConfigArg(argText)) {
-        const effective = resolveEffectiveModes(getEntries(ctx));
-        const cfg = formatConfigInstruction(argText, effective, (kind, val) => {
-          if (kind === 'session') {
-            setSessionMode(val);
-            if (val === 'off') {
-              pendingExplicitPrompts = [];
-              explicitConfirmChain = false;
-            }
-          } else if (kind === 'default') {
-            writeDefaultMode(val);
-            restoreSessionMode(ctx);
-          } else if (kind === 'nextSession') {
-            setSessionNextMode(val);
-          } else if (kind === 'nextDefault') {
-            writeNextDefaultMode(val);
-            restoreSessionMode(ctx);
-          }
-        });
-        return injectSection(event, cfg);
+        const failure = saveConfig(argText.toLowerCase(), ctx);
+        if (failure) return injectSection(event, '[PROMPT-OPTIMIZER CONFIG] ' + failure + ' Report the failure and do nothing else.');
+        return injectSection(event, formatConfigInstruction(argText, resolveEffectiveModes(getEntries(ctx))));
       }
       const optimizeOnly = isOptimizeOnly(argText, true);
       if (optimizeOnly || !isSkillMetaRequest(argText)) {
@@ -596,8 +500,7 @@ function promptOptimizerExtension(pi) {
 
     const entries = getEntries(ctx);
     const { rewriteEnabled, nextEnabled: nextMode } = resolveEffectiveModes(entries);
-    const nextEnabled = nextMode && !OMIT_NEXT_RE.test(rawText);
-    currentMode = rewriteEnabled ? 'on' : 'off';
+    const nextEnabled = nextMode && !shouldOmitNext(rawText);
 
     if (rewriteEnabled && rawText && !BYPASS_PREFIX_RE.test(rawText) && isOptimizeOnly(rawText)) {
       explicitConfirmChain = false;

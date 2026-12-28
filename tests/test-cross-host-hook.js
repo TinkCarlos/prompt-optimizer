@@ -352,7 +352,8 @@ try {
   assert(context('claude', { session_id: 's-claude-no-tx', prompt: '帮我写个周报' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
 
   assert(context('codex', { session_id: 's-codex-norm', turn_id: 't1', prompt: 'make a deck' }).includes('[PROMPT-OPTIMIZER ROUTER]'));
-  assert.strictEqual(run('codex', { session_id: 's-codex-norm', hook_event_name: 'Stop', turn_id: 't1', last_assistant_message: 'Done, built the deck.' }), '');
+  const stopNormal = run('codex', { session_id: 's-codex-norm', hook_event_name: 'Stop', turn_id: 't1', last_assistant_message: 'Done, built the deck.' });
+  assert.strictEqual(JSON.parse(stopNormal).decision, 'block');
   const codexAfterNormal = context('codex', { session_id: 's-codex-norm', turn_id: 't2', prompt: 'write unit tests' });
   assert(codexAfterNormal.includes('[PROMPT-OPTIMIZER ROUTER]') && !codexAfterNormal.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
 

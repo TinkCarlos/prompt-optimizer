@@ -1,6 +1,7 @@
 'use strict';
 
-const OMIT_NEXT_RE = /(?:不要|不用|无需|不必|禁止)(?:再)?(?:给出?|提供|附上?|添加|写|输出)\s*(?:任何\s*)?(?:下一步|后续)(?:的)?(?:建议|指令|提示词)|\b(?:no|omit|skip|(?:do not|don['’]t) (?:add|include|give|provide))\s+(?:any\s+)?(?:next[ -]step|follow[ -]up)(?:\s+(?:suggestions?|prompts?))?\b/i;
+const OMIT_NEXT_RE = /(?:不要|不用|无需|不必|不需要|禁止)再?(?:给我?|给出|提供|附上?|添加|写|输出)\s*(?:任何\s*)?(?:建议|(?:下一步|后续)的?(?:建议|指令|提示词))|\b(?:no|omit|skip|(?:do not|don['’]t) (?:add|include|give|provide))\s+(?:any\s+)?(?:suggestions?|next[ -]step|follow[ -]up)\b/i;
+const STRICT_REPLY_RE = /^(?:请?(?:只|仅)(?:输出|返回|回复|回答)(?![了过的])|verdict[- ]only\b|(?:please )?(?:only (?:output|return|reply|respond)|(?:output|return|reply|respond) only)\b)/i;
 const OPTIMIZER_HEADING_RE = /^#{2,4}\s*(?:优化后的提问|优化后的提示词|Optimized Prompt)(?:$|[\s:：\-—(（])/i;
 
 function stripCodeFences(text) {
@@ -27,6 +28,21 @@ function stripCodeFences(text) {
     }
   }
   return kept.join('\n').trim();
+}
+
+function shouldOmitNext(text) {
+  const body = stripCodeFences(text)
+    .replace(/^(?:[/@$]\S+[ \t]+)+/, '')
+    .replace(/^[ \t]*>.*$/gm, '')
+    .replace(/“[^”\n]*”|「[^」\n]*」|"[^"\n]*"|\x60[^\x60\n]*\x60/g, '…');
+  if (OMIT_NEXT_RE.test(body)) return true;
+  // "Only returns an empty list" reports a symptom when the request is diagnostic.
+  const diagnostic = /排查|异常|报错|故障|修复|怎么|为何|为什么|原因/.test(body);
+  return body.split(/[，,。.!！？?；;：:\n]/).some(part => {
+    const clause = part.trim();
+    return STRICT_REPLY_RE.test(clause) && !(diagnostic &&
+      /^(?:只|仅)返回\s*(?:空|null\b|undefined\b|错误|失败|异常)/i.test(clause));
+  });
 }
 
 // Language-neutral: a short reply made of a heading immediately followed by a blockquote (and confirmation line) is the optimized prompt.
@@ -56,22 +72,73 @@ function unwrapHarnessPrompt(text) {
     .replace(/^<skill-bridge>[\s\S]*?<\/skill-bridge>\s*/i, '');
 }
 
+const SKILL_META_RE = /(?:(?:这个|该|当前|本|此)\s*(?:skill|技能|hook|钩子|扩展|插件|脚本|提示词优化器)|SKILL\.md|\b(?:this|the)\s+(?:skill|hook|extension|plugin|script|repo|readme|prompt-optimizer)\b|^(?:(?:还有|有|存在|哪里有)(?:什么|啥)?问题|(?:看下|看看|看一下)?(?:是否)?还?有(?:什么|哪些)?值得(?:优化|改进)的地方|为什么(?:没触发|不触发|会触发|没生效|不生效|老是|总是)|(?:怎么|如何)(?:用|安装|配置|工作|触发|关闭|开启|修复|优化)|(?:审查|检查|修复|优化|改进|重构|调试)(?:一下)?(?:这个|该|当前|本)?\s*(?:skill|技能|hook|钩子|扩展|插件|脚本)|what(?:'s| is) wrong|any (?:issues?|bugs?|problems?)|how does (?:this|it) work|why (?:didn't|did|doesn't|isn't) (?:this|it)|(?:review|audit|inspect|debug|fix|edit|update|refactor|improve)\s+(?:this|the|your|its)?\s*(?:skill|hook|extension|plugin|script|prompt-optimizer)\b))/i;
+
+function isSkillMetaRequest(argText) {
+  return SKILL_META_RE.test(String(argText || '').trim());
+}
+
+const PROMPT_ARTIFACT_TAIL_RE = /^(?:[-_./]|的?\s*(?:模块|模板|脚本|函数|组件|文件|路由|逻辑|代码|工程|系统|流程|管线|仓库|目录|技能|插件|扩展|钩子|工具|接口|配置|样式|页面|优化器|生成器|构建器|解析器|里|中)|\s+(?:optimizer|builder|template|router|hook|skill|file|function|module|logic|system|pipeline|component|script|code|workflow|handler|helper|parser|config|schema|engine|generator|extension|plugin|in\s+(?:[`'"./~]|[\w-]+\/|\S+\.\w{1,6}\b|the\s+(?:repo|codebase|file|module|hook|skill|script))|at\b|from\b|under\b|inside\b))/i;
+
+function isOptimizeOnly(text, explicit = false) {
+  const head = String(text || '').slice(0, 260);
+  const sepMatch = /[:：\r\n]/.exec(head);
+  const leadBeforePastedPrompt = (sepMatch ? head.slice(0, sepMatch.index) : head).trim();
+  const hasBodyAfterSep = Boolean(sepMatch && String(text || '').slice(sepMatch.index + sepMatch[0].length).trim());
+  if (!leadBeforePastedPrompt || leadBeforePastedPrompt.length > 240) return false;
+  if (!explicit && !hasBodyAfterSep) return false;
+
+  const rewrittenOutputOnly = /^(?:(?:但|并|且|然后|同时)?\s*)?(?:(?:请|麻烦)?\s*(?:只|仅)(?:需|需要)?(?:要|给(?:我|出)?|输出|返回|提供)\s*(?:优化|改写|重写|润色)后(?:的)?\s*(?:提示词|prompt)(?:\s*(?:纯正文|正文|文本|内容))?(?:即可|就行|就好)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:(?:just|only)\s+(?:give(?:\s+me)?|return|output|provide)|(?:give(?:\s+me)?|return|output|provide)\s+only)\s+(?:the\s+)?(?:rewritten|optimized|revised|polished)\s+prompt(?:\s+(?:text|body))?(?:\s+only)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:give(?:\s+me)?|return|output|provide)\s+(?:the\s+)?(?:rewritten|optimized|revised|polished)\s+prompt(?:\s+(?:text|body))?\s+only)$/i;
+  const inContextOutputOnly = /^(?:(?:但|并|且|然后|同时)?\s*)?(?:(?:请|麻烦)?\s*(?:只|仅)(?:需|需要)?(?:要|给(?:我|出)?|输出|返回|提供)\s*(?:(?:优化|改写|重写|润色)后(?:的)?\s*)?(?:提示词|prompt|纯正文|正文|文本)(?:即可|就行|就好)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:(?:just|only)\s+(?:give(?:\s+me)?|return|output|provide)|(?:give(?:\s+me)?|return|output|provide)\s+only)\s+(?:the\s+)?(?:(?:rewritten|optimized|revised|polished)\s+)?prompt(?:\s+(?:text|body))?(?:\s+only)?|(?:please\s+)?(?:(?:but|and)\s+)?(?:give(?:\s+me)?|return|output|provide)\s+(?:the\s+)?(?:(?:rewritten|optimized|revised|polished)\s+)?prompt(?:\s+(?:text|body))?\s+only)$/i;
+  const standaloneOnly = /^(?:(?:请|麻烦)?(?:帮我)?\s*(?:只|仅)(?:帮我)?(?:优化|改写|重写|润色)(?:一下)?(?:这(?:句|段)话|这(?:条|段|个)?提示词)?\s*(?:[，,、]\s*)?(?:但|并)?(?:不|别|不要|不用|无需)(?:去|实际)?执行|(?:please\s+)?(?:(?:optimi[sz]e|rewrite)-only|(?:just|only)\s+(?:optimi[sz]e|rewrite)\s*[，,]\s*(?:do not|don['’]t|without|no)\s+(?:actually\s+)?(?:execut(?:e|ing|ion)|run(?:ning)?)))$/i;
+  const explicitClauseOnly = /^(?:(?:请|麻烦)?(?:帮我)?\s*(?:只|仅)(?:优化|改写|重写|润色)(?:一下)?|(?:optimi[sz]e|rewrite)(?:[ -]only)?)$/i;
+  const noExecution = /^(?:(?:但|并|且|然后|同时)?\s*(?:(?:先)?(?:不要|不必|不用|无需|不|别)(?:去|实际)?执行)(?:\s*(?:它|这个任务|任何操作|任务))?|(?:(?:but|and)\s+)?(?:(?:do not|don['’]t|never|without|no)\s+(?:actually\s+)?(?:execut(?:e|ing|ion)|run(?:ning)?|carry(?:ing)?\s+(?:it\s+)?out|act(?:ing)?\s+on)|(?:for\s+me|(?:just\s+|only\s+)?(?:return|output|give(?:\s+me)?|provide|show)\s+(?:it|(?:the\s+)?(?:(?:optimized|rewritten|revised|polished)\s+)*prompt(?:\s+text)?))\s+without\s+(?:actually\s+)?(?:execut(?:e|ing)|run(?:ning)?))(?:\s+(?:it|this|that|anything|the\s+(?:task|prompt)))?)$/i;
+
+  if (rewrittenOutputOnly.test(leadBeforePastedPrompt)) return true;
+  if (explicit && hasBodyAfterSep && inContextOutputOnly.test(leadBeforePastedPrompt)) return true;
+  if (standaloneOnly.test(leadBeforePastedPrompt)) return true;
+  const splitClauses = (s) => s.trim().split(/[，,。.!！;；()（）]/).map((part) => part.trim()).filter(Boolean);
+  const leadClauses = splitClauses(leadBeforePastedPrompt);
+  const leadOutputOnly = explicit ? inContextOutputOnly : rewrittenOutputOnly;
+  if (leadClauses.length >= 2 && noExecution.test(leadClauses[0]) && leadOutputOnly.test(leadClauses[1]) && leadClauses.slice(2).every((part) => noExecution.test(part) || leadOutputOnly.test(part) || explicitClauseOnly.test(part))) return true;
+  if (explicit && (
+    leadClauses.some((part) => /^(?:optimi[sz]e|rewrite)[ -]only$/i.test(part) || standaloneOnly.test(part)) ||
+    (leadClauses.some((part) => explicitClauseOnly.test(part)) && leadClauses.some((part) => noExecution.test(part)))
+  )) return true;
+
+  const zhRewrite = /^(?:(?:请|麻烦|能否|能不能)\s*)?(?:帮我\s*)?(?:只|仅)?(?:需|需要)?\s*(?:(?:优化|改写|重写|润色)(?:一下|一遍)?\s*(?:我(?:们)?[的这]|下面(?:的)?|以下(?:的)?|这[段条个份句则]?|原)?\s*(?:提示词|prompt)|[把将]\s*(?:我(?:们)?[的这]|下面(?:的)?|以下(?:的)?|这[段条个份句则]?|原)?\s*(?:提示词|prompt)\s*(?:优化|改写|重写|润色)(?:一下|一遍)?)(?=$|[，,。.!！;；()（）\s])/i;
+  const enRewrite = /^(?:please\s+)?(?:can you\s+|could you\s+)?(?:help me\s+)?(?:just|only)?\s*(?:(?:optimi[sz]e|rewrite|rephrase|polish|refine|improve|edit)\s+(?:(?:this|that|the|my|our|following|given)\s+)*prompt)(?=$|[，,。.!！;；()（）\s])/i;
+
+  let rewrite = zhRewrite.exec(leadBeforePastedPrompt) || enRewrite.exec(leadBeforePastedPrompt);
+  if (rewrite) {
+    const tail = leadBeforePastedPrompt.slice(rewrite[0].length);
+    if (PROMPT_ARTIFACT_TAIL_RE.test(tail) || /^\s+(?:for|to|so|that|which|when|where|while|if)\b/i.test(tail)) {
+      rewrite = null;
+    }
+  }
+  if (!rewrite) return false;
+
+  const rem = leadBeforePastedPrompt.slice(rewrite[0].length).replace(/^\s*(?:(?:一下|一遍|的内容|的文字)\s*)+/, '').trim();
+  const remClauses = splitClauses(rem);
+  return remClauses.length > 0 && remClauses.every((part) => noExecution.test(part) || inContextOutputOnly.test(part) || explicitClauseOnly.test(part));
+}
+
 function gateInstruction(isExplicit, skillPath, optimizeOnly = false, isFollowUp = false) {
   const format = optimizeOnly ? ' Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.' : '';
   if (isExplicit) {
-    return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing. Read ${skillPath} sections 2–3.${format || ' Show only the localized heading, blockquote and approval question. Wait.'} Do not execute the task or modify files.`;
+    return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing. Read ${skillPath} sections 2–3. Name the operation with its precise technical term or standard acronym.${format || ' Show only the localized heading, blockquote and approval question. Wait.'} Do not execute the task or modify files.`;
   }
   const lead = isFollowUp
-    ? 'NEW USER TURN (follow-up): for new goals, prior context does not make a vague follow-up concrete. '
+    ? 'NEW USER TURN (follow-up): prior context does not make a vague follow-up concrete. '
     : '';
   return [
     '[PROMPT-OPTIMIZER ROUTER]',
-    `${lead}Before any tool decide (section 1 of ${skillPath}). SKIP approvals, plan selections, chat, simple Q&A and clear/pasted tasks. If exactly one blocking gap → ask that one question. REWRITE vague/mixed asks, symptoms or broad quality asks. Read §§2–3: map to accurate practitioner terms and trade shorthand, keep intent/constraints, omit guesses. Only localized ### Optimized Prompt, > concise prompt and approval question. Wait.`,
+    `${lead}Before any tool decide (section 1 of ${skillPath}). SKIP approvals, selections, chat, simple Q&A, scoped read-only reviews and clear/pasted tasks. If exactly one blocking gap → ask that one question. Else REWRITE vague/mixed asks, symptoms or broad quality asks. Read §§2–3. Use accurate practitioner terms and trade shorthand, keep intent/limits. Only localized ### Optimized Prompt, > text and approval question. Wait.`,
   ].join('\n');
 }
 
 function nextStepInstruction(skillPath) {
-  return `[PROMPT-OPTIMIZER NEXT-STEP]\nIn the settled final reply (section 5 of ${skillPath}), predict the user's next request from goal and result. Clear gain only: ---, **label**, blank line, one short prompt. Never on rewrite, pending choice or duplicate. Draft only, no tools.`;
+  return `[PROMPT-OPTIMIZER NEXT-STEP]\nIn every settled final reply (section 5 of ${skillPath}), predict the user's next request. Give exactly one suggestion (chat too). Localize ---, **Next step**, blank line, one short prompt. Never on rewrite, pending input, strict output or duplicate. Draft only, no tools.`;
 }
 
 function composeInstruction(primary, includeNext, routerLast = false, skillPath) {
@@ -124,7 +191,7 @@ function verificationProse(text) {
 
 const FAILED_CHECK_RE = /(?<![\d.])[1-9]\d*\s*(?:(?:项|条|个|例)(?:测试|用例|检查)?\s*(?:未通过|失败)|(?:tests?\s+|checks?\s+)?fail(?:ed|ures?)?\b)/i;
 
-// These signals request a value check. Only the model sees the user's goal and the final receipts.
+// Findings guide the suggestion's focus. Every settled reply gets one.
 function hasFinding(prose) {
   const impact = /(?:仍然?|依然|还)(?:存在|有)(?:此|该|这个|同样的?|相同的?|原来的?)?(?:问题|故障|错误)|(?:问题|故障|错误)(?:仍然?|依然|还)(?:存在|复现|未解决)|(?:仍然?|依然|还)(?:未生效|在?(?:运行|使用|用)(?:的是|着)?旧版)|\b(?:still running (?:the |an? )?(?:old|previous) version|(?:issue|problem|bug) (?:persists|remains))\b/gi;
   const review = /(?:审查|验收|测试)(?:结果|结论|任务|状态|环节|子代理)?[\s:：]*(?:仍|尚|仍然|已|暂)?(?:超时|未出结论|未通过|失败)/;
@@ -144,15 +211,34 @@ function hasFinding(prose) {
   });
 }
 
+// Blank lines and CRLF are presentation details. A generic section heading is not a suggestion.
+function hasSuggestion(text) {
+  const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
+  return lines.some((line, i) => {
+    const heading = line.replace(/^#{1,6}\s+/, '');
+    const match = heading.match(/^\*\*(.+?)\*\*(.*)$/) ||
+      heading.match(/^(下一步(?:建议|提示词|可用指令)?|next step|复制发送|copy and send)\s*[:：](.*)$/i);
+    if (!match) return false;
+    const [, label, rest] = match;
+    const value = rest.replace(/^\s*[:：]\s*/, '').trim() || lines[i + 1] || '';
+    if (/^(?:#{1,6}\s|\*\*.+\*\*[:：]?$)/.test(value)) return false;
+    const prompt = value.replace(/^>\s*/, '').replace(/\*\*/g, '').trim();
+    if (!/[\p{L}\p{N}]/u.test(prompt) || /^(?:(?:暂?无|没有)(?:任何)?(?:下一步|后续)?(?:建议|操作|行动)?|无需操作|none|n\/a|no (?:suggestions?|next steps?))[。.！!]*$/i.test(prompt)) return false;
+    if (/^(?:下一步|建议下一步|next (?:step|prompt)\b|suggested next\b)|复制发送|直接发我|然后发我|copy and send/i.test(label)) return true;
+    if (lines[i - 1] !== '---') return false;
+    if (/^(?:建议|请|先|试试|try |first |please )/i.test(label)) return true;
+    // Other localized labels use the final divider + label + paragraph shape.
+    return i === lines.length - 2 && !rest.trim() &&
+      !/(?:结论|验证|结果|总结|摘要|说明|限制|风险|注意事项|改进点|进展|状态|备注|报告|概况|分析|变更|发现|证据|\b(?:risks?|limitations?|verification|notes?|results?|summary|conclusion|status|tests?|findings)\b)[:：]?$/i.test(label);
+  });
+}
+
 function nextReason(reply) {
   const text = stripCodeFences(reply);
-  if (!text || looksLikeOptimizedPrompt(text) || /^(?:\{|\[(?![^\n]*\]\())/.test(text) || /[?？](?:\*\*)?$/.test(text)) return;
-  if (/(?:^|\n)---\s*\n\s*\*\*[^\n]+\*\*/.test(text)) return;
-  const labeledFooter = /^(?:#{1,6} +)?(?:\*\*(?:(?:下一步(?:建议|提示词)?|next step)(?=[\s：:（(—-]|\*\*)|[^\n]*(?:复制发送|直接发|然后发我|copy and send))[^\n]*\*\*[^\n]*|(?:下一步|next step|复制发送|copy and send)[ \t]*[：:])\n(?:[ \t]*\n)*\S/im;
-  const inlineFooter = /^(?:\*\*)?(?:下一步(?:建议|提示词)?|next step)(?:[：:](?:\*\*)?|\*\*[：:])[ \t]*\S/im;
-  if (labeledFooter.test(text) || inlineFooter.test(text)) return;
+  if (!text || /^(?:SKIP|REWRITE)$/.test(text) || looksLikeOptimizedPrompt(text) || /^(?:\{[\s\S]*\}|\[[\s\S]*\])$/.test(text) || /[?？](?:\*\*)?$/.test(text)) return;
+  if (hasSuggestion(text)) return;
 
-  const userGate = /(?:需要|请)(?:你)?先(?:登录|付款|验证身份)|未(?:登录|付款)|(?:登录|付款|验证身份)后才能|\b(?:(?:must|need to) (?:sign in|log in|pay)|not (?:signed|logged) in|(?:sign in|log in|pay) to continue)\b/i;
+  const userGate = /(?:需要|请)(?:你)?先(?:登录|付款|验证身份)|未(?:登录|付款)[，, ]*(?:无法|不能)|(?:登录|付款|验证身份)后才能|\b(?:not (?:signed|logged) in[, ]+(?:cannot|can['’]t|unable to) continue|(?:must|need to) (?:sign in|log in|pay)|(?:sign in|log in|pay) to continue)\b/i;
   if (userGate.test(text) || /(?:等待|请(?:你)?(?:先)?)确认是否(?:授权|同意|允许)|(?:等待|需要|请先)(?:输入)?(?:验证码|扫码登录|双重验证)|\b(?:awaiting|blocked by|complete|solve|enter|requires?)\s+(?:a |the )?(?:captcha|2fa)\b|\b(?:captcha|2fa)\s+(?:is )?required\b/i.test(text)) return;
   const knownInputs = /\b[1-9]\d{0,8}\s*(?:个|条|项|份)\s*(?:提示词|抓取明细|记录|输入|样本)|\b[1-9]\d{0,8}\s+(?:source\s+)?(?:prompts|records|rows|inputs|samples)\b/i;
   const emptyResult = /(?:显示|返回|结果为)\s*[「“"'\x60]?(?:暂无数据|无数据|无结果|空列表)|(?:shows?|returns?)\s+(?:an?\s+empty\s+(?:list|state)|no\s+(?:data|results))/i;
@@ -163,31 +249,29 @@ function nextReason(reply) {
   const pendingCheck = /(?:未做|还没做|尚未完成)[^。；\n]{0,30}(?:验收|回归测试|审查)|(?:不能|无法)区分[^。\n]+。[^\n]{0,35}(?:建议|需要)[^。\n]{0,40}(?:核对|确认)|\b(?:not yet|still need(?:s)? to) (?:verify|validate|run (?:the )?(?:tests|review))\b/i;
   const openStep = /(?:还没|未|仍待|尚待|有待)(?:完成)?(?:证明|证实|验证|实测|在(?:浏览器|真机)实操)|\b(?:remains? unverified|not (?:yet )?(?:verified|tested))\b/i;
   const prose = verificationProse(text);
-  // A request to choose can precede a list and closing notes.
-  const choice = /(?:^|[，,。！？!?])[ \t]*(?:(?:再|请[你您]?[先再]?)?确认[你您]的选择|请[你您]?先?选择|please (?:choose|select)(?: one)?|confirm your choice)[：:][ \t]*\r?\n\s*(?:[-*]|\d+[.)、]|[A-Z][.)、])/im;
+  // A request to choose can be inline or precede a list and closing notes.
+  const choice = /(?:^|[，,。！？!?])[ \t]*(?:(?:再|请[你您]?[先再]?)?确认[你您]的选择|请[你您]?[先再]?(?:选择|确认是否)|please (?:choose|select|confirm whether)\b|confirm your choice\b)/im;
   if (choice.test(prose.replace(/\*\*/g, ''))) return;
-  // Only an actual handoff warrants a retry on the strength of its label alone.
+  // Empty handoff labels should not take priority over using the result.
   const labels = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*|\x60)?(?:待回传|待办|待核对)(?:\*\*|\x60)?[ \t]*[:：](?:\*\*|\x60)?[ \t]*(?:\r?\n[ \t]*)?(.*)$/gim;
   const handoff = [...text.matchAll(labels)].some(([, value]) => !/^(?:无|暂无|没有|none|n\/a)?[。.]*$/i.test(value.trim()));
   const complete = /已(?:经|按[^。；\n]{1,8})?(?:完成|通过|核对|确认|启用|交付|更新|同步|覆盖|发布|提交|修复|移除)|(?:均|全部|都|已)(?:通过|成功|达标|符合要求)|(?:验收|测试|核对|复测|执行|操作|同步)(?:通过|成功)|\b(?:completed|delivered|all (?:tests|checks) pass(?:ed)?)\b/i;
   const pending = handoff || (openStep.test(prose) && !complete.test(prose)) || pendingCheck.test(prose);
-  if (!missingExplanation && !pending && !hasFinding(prose)) return;
+  const openIssue = missingExplanation || pending || hasFinding(prose);
 
   return [
     '[PROMPT-OPTIMIZER NEXT-STEP CHECK]',
-    'One text-only fallback for this turn. If other work continues, finish it first and reassess in the settled final reply. Never request another check.',
-    'Wait until all work and hooks have settled. Reconcile the preceding reply with the latest user decisions and verified results in the conversation. Even after success or Q&A, choose one outcome tied to the original goal only if the benefit clearly outweighs time, quota and risk. If no action clearly earns its cost, emit no footer.',
-    'Stay silent for an open choice, confirmation, existing suggestion, login or payment gate, mere caveat, speculation or resolved issue. Avoid repeat tests unless new evidence could change a decision.',
-    'Predict the next user request from the goal and latest evidence. Prioritize a remaining failure, then one clear next stage. A passing build does not prove the running version works. Preserve the original conditions and target.',
-    "Output only one copy-ready prompt in the user's language after ---, a bold localized label (include any prerequisite user action) and a blank line. One plain paragraph. Chinese soft targets: 10–30 characters for a simple follow-up, 30–80 for routine work, 80–150 for complex tasks. Never pad or truncate.",
-    'Give one action and a clear stopping point. Let context supply an obvious reason. Keep the core outcome and omit internal steps. Reference existing work briefly. For a handoff, name the exact input, environment and evidence to return only as needed in a fresh chat. Preserve essential coupled conditions or entry points.',
-    'Check both label and prompt against the evidence. Bind each fact to its object, version and stage. Distinguish what was requested from what actually changed. Reference the existing artifact instead of restating an uncertain baseline. If the proposed check was already answered, stay silent.',
-    'Identify unnamed records by symptom and condition. Use only explicit IDs. A count cannot identify an item or imply its position. Omit incidental counts. Keep required measurements and limits.',
-    'Preserve authority. Never assume approval to write, restart, spend, publish or deploy. Respect exclusions. State uncertainty and stop at missing evidence. Use a skill only if it helps.',
+    'Wait until all work and hooks have settled. Reconcile the preceding reply with the latest user decisions and verified results in the conversation.',
+    'Respect strict formats and pending decisions. Skip a valid suggestion already given. Otherwise append exactly one suggestion, even after success, Q&A or chat.',
+    'Choose one outcome by benefit, risk and cost. If done, suggest a concrete use of the result or a natural continuation. Never reopen resolved work.',
+    openIssue && 'Prioritize any remaining gap in the latest evidence. Check whether a passing build reflects the running version.',
+    "Use ---, bold localized Next step (include any prerequisite user action), a blank line and one copy-ready paragraph in the user's language. Chinese soft targets range from 10–30 characters for simple tasks to 30–80 for routine and 80–150 for complex tasks.",
+    'Give one action with a stopping point. Preserve coupled conditions or entry points. For a handoff name the exact input, environment and evidence to return. Use explicit IDs only. A count cannot identify an item.',
+    'Never assume approval to write, restart, spend or publish. Respect exclusions and uncertainty.',
     FAILED_CHECK_RE.test(prose) && 'Check whether the reported failure still affects the requested outcome under the original conditions. If so and an authorized diagnosis remains, give one read-only comparison using existing records. Refer to the differing conditions, not test numbers. Ignore examples and resolved failures.',
     missingExplanation && 'Preserve batch identifiers and counts. Check the inputs item by item, including capture and recommendation status for captured prompts.',
-    'Draft text only. Preserve scope and approval boundaries. Do not call tools, repeat work, or claim unverified results.',
+    'Draft only the missing footer unless the client requires the full answer. No tools, repeat checks or unverified claims.',
   ].filter(Boolean).join('\n');
 }
 
-module.exports = { OMIT_NEXT_RE, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction, nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason };
+module.exports = { OMIT_NEXT_RE, shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction, nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason };

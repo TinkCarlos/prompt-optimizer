@@ -128,7 +128,7 @@ try {
       assert.equal(result.entries.length, 1);
       assert.equal(result.entries[0].display, false);
       assert.match(result.entries[0].content, /Reconcile the preceding reply with the latest user decisions and verified results in the conversation/);
-      assert.match(result.entries[0].content, /Even after success or Q&A.*If no action clearly earns its cost, emit no footer/s);
+      assert.match(result.entries[0].content, /exactly one suggestion.*success.*Q&A/);
       assert.equal(h.emit('tool_call')?.block, true, 'repair is text-only');
       assert(originalContext.some(message => message.role === 'toolResult'), 'replay includes tool evidence before the reply');
       const context = { messages: [...originalContext, result.entries[0]] };
@@ -139,7 +139,7 @@ try {
       assert.equal(h.emit('tool_call'), undefined, 'tool block must not escape the repair');
       assert.deepEqual(h.emit('context', context), { messages: originalContext }, 'prune only stale repair instruction');
     }
-    assert.equal(replay(createHarness(), form, ...formDone)(), undefined, 'completed');
+    assert.equal(replay(createHarness(), form, ...formDone)()?.continue, true, 'completed without a suggestion');
     assert.equal(replay(createHarness(), form, ...formSuggested)(), undefined, 'already has suggestion');
     const reviseReply = (logs, id, revise) => {
       const original = logs.get(id);
@@ -341,6 +341,11 @@ try {
     assert.equal(settle([], false), undefined);
     h.emit('agent_settled');
     assert.equal(h.emit('tool_call'), undefined);
+    h.runTurn('gracias');
+    contextMessages[0].content[0].text = '不客气。';
+    assert.equal(settle([], false)?.continue, true);
+    assert.equal(h.emit('tool_call')?.block, true);
+    assert.equal(settle([], false), undefined);
   }
 
   // 6. /skill:name <vague task>, image-only turn, and "raw data analysis" all trigger ROUTER.
@@ -673,6 +678,35 @@ try {
       Buffer.byteLength(piFollowUpSec) <= 960,
       'Pi follow-up emits anti-momentum reset and places ROUTER last'
     );
+  }
+
+  // A regular file blocks real writes from both Pi command entry points.
+  {
+    const h = createHarness();
+    const cmd = h.commands.get('prompt-optimizer');
+    const blocked = path.join(tmp, 'not-a-directory');
+    fs.writeFileSync(blocked, '');
+    for (const setting of ['default', 'next default']) {
+      const read = setting === 'default' ? ext.readDefaultMode : ext.readNextDefaultMode;
+      await cmd.handler(setting + ' off', h.ctx);
+      assert.strictEqual(read(), 'off');
+      process.env.PROMPT_OPTIMIZER_STATE_DIR = blocked;
+      try {
+        await cmd.handler(setting + ' on', h.ctx);
+        assert.strictEqual(h.notifications.at(-1).level, 'error');
+        assert.match(h.runTurn('/prompt-optimizer ' + setting + ' on').section, /could not save/i);
+      } finally {
+        process.env.PROMPT_OPTIMIZER_STATE_DIR = tmp;
+      }
+      assert.strictEqual(read(), 'off');
+      h.runTurn('/prompt-optimizer ' + setting + ' on');
+      assert.strictEqual(read(), 'on');
+    }
+    await cmd.handler('next off', h.ctx);
+    assert.match(h.runTurn('/prompt-optimizer status').section, /Next-step suggestions: off/);
+    h.runTurn('/prompt-optimizer next on');
+    await cmd.handler('status', h.ctx);
+    assert.match(h.notifications.at(-1).msg, /next-step: on/);
   }
 
   console.log('All Pi extension unit tests passed.');
