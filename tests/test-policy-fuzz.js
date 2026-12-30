@@ -381,6 +381,10 @@ test('nextReason silent gates, non-suggestions, and finding isolation properties
     '请确认是否授权执行。',
     '请选择：\n1. 方案 A\n2. 方案 B\n待验证：并发风险。',
     '**Please choose one:**\n1. A\n2. B',
+    '是否一并清理残留目录？\n\n**Ponytail 说明**：已跳过删除残留目录。',
+    '是否一并清理残留目录？\n\n---\n**Ponytail 说明**：已跳过删除残留目录。',
+    '1. 是否保留配置？\n2. 是否直接落盘？\n**Lmemory 近期对话沉淀提示**：\n- [新增 Skill] 示例\n\n**Ponytail 说明**：未写入文件。',
+    '### 待你确认的两项决定\n1. 残留目录保留不动。\n2. 先只同步本地。\n\n**Ponytail 说明**：已跳过直接写入。',
   ]) {
     assert.equal(nextReason(silent), undefined, ctx('silent gate must return undefined', silent));
   }
@@ -419,6 +423,10 @@ test('nextReason silent gates, non-suggestions, and finding isolation properties
     'Done.\n\n---\n**Summary**\n\nAll green.',
     'Done.\n\n---\n**Risks**\n\nLocal only.',
     'Done.\n\n---\n**Notes**\n\nSee log.',
+    '已完成全部修改并通过测试。\n\n**Ponytail 说明**：未推送远端仓库。',
+    '已确认你的选择：\n1. 只优化工作流',
+    '### 已确认你的选择\n1. 方案 A',
+    '待验证：本次未发布草稿。',
   ]) {
     assert.notEqual(nextReason(nonSuggestion), undefined, ctx('non-suggestion must not suppress check', nonSuggestion));
   }

@@ -322,10 +322,36 @@ function hasSuggestion(text) {
   });
 }
 
+const PLUGIN_FOOTER_HEAD_RE = /^(?:[-*]\s+)?(?:\*\*)?(?:Ponytail(?:\s*(?:说明|备注|note|notes|summary))?|Lmemory\s*(?:近期)?对话沉淀(?:提示|更新))(?:\*\*)?\s*[:：]/i;
+
+function stripTrailingPluginFooters(text) {
+  const lines = text.split(/\r?\n/);
+  let end = lines.length;
+  while (end > 0) {
+    while (end > 0 && !lines[end - 1].trim()) end--;
+    if (end <= 1) break;
+    let blockStart = end - 1;
+    while (blockStart > 1 && /^[-*]\s+/.test(lines[blockStart].trim()) && !PLUGIN_FOOTER_HEAD_RE.test(lines[blockStart].trim())) {
+      blockStart--;
+    }
+    if (PLUGIN_FOOTER_HEAD_RE.test(lines[blockStart].trim())) {
+      end = blockStart;
+      continue;
+    }
+    break;
+  }
+  if (end < lines.length) {
+    while (end > 1 && (!lines[end - 1].trim() || /^---+$/.test(lines[end - 1].trim()))) end--;
+  }
+  return lines.slice(0, end).join('\n').trim();
+}
+
 function nextReason(reply) {
   const text = stripCodeFences(reply);
-  if (!text || /^(?:SKIP|REWRITE)$/.test(text) || looksLikeOptimizedPrompt(text) || /^(?:\{[\s\S]*\}|\[[\s\S]*\])$/.test(text) || /[?？](?:\*\*)?$/.test(text)) return;
+  if (!text || /^(?:SKIP|REWRITE)$/.test(text) || looksLikeOptimizedPrompt(text) || /^(?:\{[\s\S]*\}|\[[\s\S]*\])$/.test(text)) return;
   if (hasSuggestion(text)) return;
+  const body = stripTrailingPluginFooters(text);
+  if (/[?？](?:\*\*)?$/.test(body)) return;
 
   const userGate = /(?:需要|请)(?:你)?先(?:登录|付款|验证身份)|未(?:登录|付款)[，, ]*(?:无法|不能)|(?:登录|付款|验证身份)后才能|\b(?:not (?:signed|logged) in[, ]+(?:cannot|can['’]t|unable to) continue|(?:must|need to) (?:sign in|log in|pay)|(?:sign in|log in|pay) to continue)\b/i;
   if (userGate.test(text) || /(?:等待|请(?:你)?(?:先)?)确认是否(?:授权|同意|允许)|(?:等待|需要|请先)(?:输入)?(?:验证码|扫码登录|双重验证)|\b(?:awaiting|blocked by|complete|solve|enter|requires?)\s+(?:a |the )?(?:captcha|2fa)\b|\b(?:captcha|2fa)\s+(?:is )?required\b/i.test(text)) return;
@@ -339,7 +365,7 @@ function nextReason(reply) {
   const openStep = /(?:还没|未|仍待|尚待|有待)(?:完成)?(?:证明|证实|验证|实测|在(?:浏览器|真机)实操)|\b(?:remains? unverified|not (?:yet )?(?:verified|tested))\b/i;
   const prose = verificationProse(text);
   // A request to choose can be inline or precede a list and closing notes.
-  const choice = /(?:^|[，,。！？!?])[ \t]*(?:(?:再|请[你您]?[先再]?)?确认[你您]的选择|请[你您]?[先再]?(?:选择|确认是否)|please (?:choose|select|confirm whether)\b|confirm your choice\b)/im;
+  const choice = /(?:^|[，,。！？!?])[ \t]*(?:#{1,6}[ \t]*)?(?:(?:再|请[你您]?[先再]?)?确认[你您]的选择|请[你您]?[先再]?(?:选择|确认是否)|待[你您]确认(?:的|[两三四五六七八九十\d]+[项个条]|$|[：:])|please (?:choose|select|confirm whether)\b|confirm your choice\b)/im;
   if (choice.test(prose.replace(/\*\*/g, ''))) return;
   // Empty handoff labels should not take priority over using the result.
   const labels = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*|\x60)?(?:待回传|待办|待核对)(?:\*\*|\x60)?[ \t]*[:：](?:\*\*|\x60)?[ \t]*(?:\r?\n[ \t]*)?(.*)$/gim;
