@@ -709,6 +709,39 @@ try {
     assert.match(h.notifications.at(-1).msg, /next-step: on/);
   }
 
+  // 10. /prompt-optimizer reframe direct turn, registered command handler, and multi-section PENDING-REPLY
+  {
+    const h = createHarness();
+    const cmd = h.commands.get('prompt-optimizer');
+    const longReframe = [
+      '## 1. 高杠杆专家术语',
+      '- ' + '背压（backpressure）与输入防抖（input debounce）。'.repeat(110),
+      '---',
+      '### Optimized Prompt',
+      '',
+      '> Add input debounce and backpressure so rapid typing never floods search.',
+      '',
+      'Use this prompt? (approve / edit / use original)',
+    ].join('\n');
+
+    const directRef = h.runTurn('/prompt-optimizer reframe 搜索打字别卡');
+    assert(directRef.section.includes('[PROMPT-OPTIMIZER EXPLICIT]') && directRef.section.includes('references/reframe.md'));
+    assert(directRef.section.includes('full 1–4 reframe structure'));
+
+    const boundaryRef = h.runTurn('/prompt-optimizer reframed 搜索打字别卡');
+    assert(boundaryRef.section.includes('sections 2–3') && !boundaryRef.section.includes('references/reframe.md'));
+
+    await cmd.handler('off', h.ctx);
+    await cmd.handler('reframe 搜索打字别卡', h.ctx);
+    const queued = h.sent.at(-1).text;
+    assert.strictEqual(queued, 'reframe 搜索打字别卡');
+    const cmdTurn = h.runTurn(queued);
+    assert(cmdTurn.section.includes('[PROMPT-OPTIMIZER EXPLICIT]') && cmdTurn.section.includes('references/reframe.md'));
+    h.branch.push({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: longReframe }] } });
+    const confirmTurn = h.runTurn('同意');
+    assert(confirmTurn.section.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+  }
+
   console.log('All Pi extension unit tests passed.');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

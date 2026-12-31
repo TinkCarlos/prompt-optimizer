@@ -5,7 +5,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const {
-  BYPASS_PREFIX_RE, isControlCommand, isConfigArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
+  BYPASS_PREFIX_RE, isControlCommand, isConfigArg, parseReframeArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
   shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
   nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
 } = require('./prompt-optimizer-policy.cjs');
@@ -741,7 +741,7 @@ function saveFailed() {
   return out(injectOutput('[PROMPT-OPTIMIZER CONFIG] Could not save settings. Report the failure and do nothing else.'));
 }
 
-function handleCommand(convId, session, argText, optimizeOnly) {
+function handleCommand(convId, session, argText, optimizeOnly, isReframe = false) {
   const trimmed = argText.trim();
   const lower = trimmed.toLowerCase();
 
@@ -785,7 +785,7 @@ function handleCommand(convId, session, argText, optimizeOnly) {
 
   // Explicit invocation with a payload works even when auto mode is off.
   writeSession(convId, { ...session, explicitRewrite: !optimizeOnly });
-  return out(injectOutput(gateInstruction(true, SKILL_PATH, optimizeOnly)));
+  return out(injectOutput(gateInstruction(true, SKILL_PATH, optimizeOnly, false, isReframe)));
 }
 
 function cmdPrompt(payload) {
@@ -803,10 +803,11 @@ function cmdPrompt(payload) {
   const { rewriteEnabled, nextEnabled: nextMode } = resolveModes(session);
   const nextEnabled = nextMode && !shouldOmitNext(text);
   const isBypass = BYPASS_PREFIX_RE.test(text);
+  const reframe = cmdMatch ? parseReframeArg(cmdArg) : { isReframe: false, body: cmdArg };
   const optimizeOnly = cmdMatch
-    ? isOptimizeOnly(cmdArg, true)
+    ? isOptimizeOnly(reframe.isReframe ? reframe.body : cmdArg, true)
     : (rewriteEnabled && !isBypass && isOptimizeOnly(text, false));
-  const isMetaCmd = Boolean(cmdMatch && cmdArg && !optimizeOnly && !isConfigArg(cmdArg) && isSkillMetaRequest(cmdArg));
+  const isMetaCmd = Boolean(cmdMatch && cmdArg && !reframe.isReframe && !optimizeOnly && !isConfigArg(cmdArg) && isSkillMetaRequest(cmdArg));
 
   if ((!cmdMatch || isMetaCmd) && !optimizeOnly && !rewriteEnabled && !nextEnabled && !session.explicitRewrite) {
     return out({});
@@ -827,7 +828,7 @@ function cmdPrompt(payload) {
   }
 
   if (willHandleCmd) {
-    return handleCommand(convId, session, cmdArg, optimizeOnly);
+    return handleCommand(convId, session, cmdArg, optimizeOnly, reframe.isReframe);
   }
 
   if (optimizeOnly) {

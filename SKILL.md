@@ -12,7 +12,7 @@ Write in the user's language and voice. Handle the latest real input in context.
 
 Decide before task tools, plans or memory searches. Decide again on a real follow-up.
 
-- Verdict-only request → `REWRITE` or `SKIP`. Explicit `/prompt-optimizer <text>` or a request to optimize a prompt → section 2. Mentioning a skill as the thing to fix or discuss is an ordinary request.
+- Verdict-only request → `REWRITE` or `SKIP`. Explicit `/prompt-optimizer reframe <text>` or a request to elevate vague wishes with expert/cross-domain vocabulary before building → read [`references/reframe.md`](references/reframe.md) and follow it instead of section 2. Explicit `/prompt-optimizer <text>` or a request to optimize a prompt → section 2. Mentioning a skill as the thing to fix or discuss is an ordinary request.
 - **Reviews.** Directly answer scoped read-only reviews, including how this skill could improve. A clear target and requested diagnosis suffice even when the cause or technical checks are unknown. REWRITE only if the goal or scope is open. Preserve the read-only boundary.
 - **SKIP** silently for chat, pure venting with no ask or detail, straightforward advice, bare commands, status lookups, exact edits and clear tasks (including pasted next prompts). A confirmation, selection or request to carry out a known plan takes precedence over vague wording. “我选第一个，帮我优化” continues that option within existing authority. Reassess only new goals. Respect bypasses.
 - **One gap, one question.** Only one blocking target, file, environment or decision is missing (e.g. "start the project", "deploy" amid multiple targets) → ask that one plain question. Act on its answer. If the user asks about feasibility, assess it before asking them to choose an implementation.
@@ -21,6 +21,8 @@ Decide before task tools, plans or memory searches. Decide again on a real follo
 On REWRITE show only section 3 and wait for approval before executing.
 
 ## 2. Rewrite
+
+If the payload starts with `reframe` or asks to elevate vague wishes with expert/cross-domain vocabulary before building, read [`references/reframe.md`](references/reframe.md) and follow it instead of the short rewrite below.
 
 You are editing the user's request, not planning its execution. Return the shortest faithful edit in their language. When the request already names the action, object and result, keep the original sentence structure. Correct slips and remove filler.
 
@@ -32,7 +34,7 @@ You are editing the user's request, not planning its execution. Return the short
 
 **Allowed additions.** Every requirement must come from the user or settled context. Limit new wording to these purposes:
 
-1. **Precision.** Name an existing concept with practitioner vocabulary and authentic trade shorthand. For vague quality goals, offer relevant dimensions as examples ("such as…"). Keep precise plain words. **Term accuracy:** never confuse look-alike lingo. Add a canonical English term only when helpful. If unsure, describe the observable effect.
+1. **Precision.** Name an existing concept with practitioner vocabulary and authentic trade shorthand (including high-leverage mechanisms from the domain or neighboring fields when they precisely fit the stated effect, e.g. *optimistic UI*, *backpressure*, *spring physics*). For vague quality goals, offer relevant dimensions as examples ("such as…"). Keep precise plain words. **Term accuracy:** never confuse look-alike lingo. Add a canonical English term only when helpful. If unsure, describe the observable effect.
 2. **Verification.** Retain all requested checks. Where needed, add one short test of the stated result on real input. For improvement goals, preserve ambition and constraints, ask for matched before/after evidence and regressions. No baseline means no claimed gain. A check can observe a result but cannot introduce a new behavior.
 
 **Silent review.** Leave implementation to execution. Exclude unrequested technical choices, alternative designs, edge-case policies, fallback instructions and extra deliverables. For every “if … then …” locate the original condition and consequence. Delete any invented pair.
@@ -72,7 +74,7 @@ Examples of prompt bodies:
 
 Approve (including additions) → execute the confirmed prompt now. Edit → show the revision and wait unless told to execute. Use original → follow the original. A distinct new request returns to section 1.
 
-Commands: `/prompt-optimizer on|off|status|default on|default off|next on|next off|next default on|next default off`. Prefix `raw:`, `原文：` or `直接：` to bypass once.
+Commands: `/prompt-optimizer reframe <text>` (deep vocabulary elevation via [`references/reframe.md`](references/reframe.md)), `/prompt-optimizer on|off|status|default on|default off|next on|next off|next default on|next default off`. Prefix `raw:`, `原文：` or `直接：` to bypass once.
 
 ## 5. End every settled reply with exactly 1 suggestion
 

@@ -2334,7 +2334,152 @@ try {
     );
   }
 
-  console.log('All 42 prompt-optimizer hook test groups passed.');
+  // 43. /prompt-optimizer reframe command routing, multi-section confirmation, Stop silence, and edge cases
+  {
+    const refConvOn = 'conv-reframe-on';
+    const refOnText = getInjectedText(runHook({
+      conversationId: refConvOn,
+      initialNumSteps: 1,
+      lastUserInput: '/prompt-optimizer reframe 动效丝滑点',
+    }));
+    assert(
+      refOnText.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      refOnText.includes('references/reframe.md') &&
+      refOnText.includes('full 1–4 reframe structure') &&
+      !refOnText.includes('Show only the localized heading, blockquote and approval question') &&
+      !refOnText.includes('[PROMPT-OPTIMIZER NEXT-STEP]') &&
+      Buffer.byteLength(refOnText) <= 900,
+      '43a.1 reframe emits reframe.md EXPLICIT instruction under 900B'
+    );
+
+    const refEmpty = getInjectedText(runHook({
+      conversationId: 'conv-reframe-empty',
+      initialNumSteps: 1,
+      lastUserInput: '/prompt-optimizer reframe',
+    }));
+    assert(
+      refEmpty.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      refEmpty.includes('references/reframe.md') &&
+      refEmpty.includes('full 1–4 reframe structure'),
+      '43a.2 bare reframe still emits reframe.md instruction'
+    );
+
+    const refConvOff = 'conv-reframe-off';
+    runHook({ conversationId: refConvOff, initialNumSteps: 1, lastUserInput: '/prompt-optimizer off' });
+    const refOffText = getInjectedText(runHook({
+      conversationId: refConvOff,
+      initialNumSteps: 2,
+      lastUserInput: '/prompt-optimizer reframe 动效丝滑点',
+    }));
+    assert(
+      refOffText.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      refOffText.includes('references/reframe.md') &&
+      !refOffText.includes('[PROMPT-OPTIMIZER NEXT-STEP]'),
+      '43a.3 explicit reframe works while auto mode is off'
+    );
+
+    const longReframeReply = [
+      '## 1. 高杠杆专家术语',
+      '- ' + '弹簧阻尼与临界阻尼（critically damped spring）用于消除僵硬缓动。'.repeat(70),
+      '## 2. 邻近领域借词',
+      '- 格斗游戏输入缓冲与顿帧（hitstop）。',
+      '## 3. 未提及的盲区',
+      '- 减少动态效果设置（prefers-reduced-motion）。',
+      '---',
+      '### 优化后的提示词',
+      '',
+      '> 用临界阻尼弹簧模型与合成层属性重构交互动效，并遵守 prefers-reduced-motion。',
+      '',
+      '使用这个提示词？（同意 / 修改 / 按原话）',
+    ].join('\n');
+    assert(longReframeReply.length > 3000, '43b fixture exceeds 3000 chars');
+
+    const refTx = path.join(tmpState, 'reframe-tx.jsonl');
+    const writeRefTx = (rows) => fs.writeFileSync(refTx, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    writeRefTx([
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '/prompt-optimizer reframe 动效丝滑点' },
+      { step_index: 2, type: 'PLANNER_RESPONSE', content: longReframeReply },
+    ]);
+
+    const refConfirmOn = getInjectedText(runHook({
+      conversationId: refConvOn,
+      transcriptPath: refTx,
+      initialNumSteps: 3,
+      lastUserInput: '同意',
+    }));
+    assert(refConfirmOn.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '43b.1 multi-section reframe triggers PENDING-REPLY in on mode');
+
+    writeRefTx([
+      { step_index: 2, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '/prompt-optimizer reframe 动效丝滑点' },
+      { step_index: 3, type: 'PLANNER_RESPONSE', content: longReframeReply },
+    ]);
+    const refConfirmOff = getInjectedText(runHook({
+      conversationId: refConvOff,
+      transcriptPath: refTx,
+      initialNumSteps: 4,
+      lastUserInput: '同意',
+    }));
+    assert(refConfirmOff.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'), '43b.2 multi-section reframe triggers PENDING-REPLY in off mode via explicitRewrite');
+
+    // Stop check on multi-section reframe reply stays silent (does not nag for next-step)
+    const refStopConv = 'conv-reframe-stop';
+    runHook({
+      conversationId: refStopConv,
+      initialNumSteps: 1,
+      lastUserInput: '/prompt-optimizer reframe 动效丝滑点',
+    });
+    const refStopTx = path.join(tmpState, 'reframe-stop-tx.jsonl');
+    fs.writeFileSync(refStopTx, [
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '/prompt-optimizer reframe 动效丝滑点' },
+      { step_index: 2, type: 'PLANNER_RESPONSE', status: 'DONE', content: longReframeReply },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const stopRes = runHook({
+      conversationId: refStopConv,
+      transcriptPath: refStopTx,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: '/prompt-optimizer reframe 动效丝滑点',
+    }, undefined, { event: 'stop' });
+    assert.deepStrictEqual(stopRes, {}, '43b.3 Stop hook stays silent on multi-section reframe reply');
+
+    // 43c. reframe + optimizeOnly emits plain-text instruction and clears explicitRewrite
+    const refOnlyConv = 'conv-reframe-only';
+    runHook({ conversationId: refOnlyConv, initialNumSteps: 1, lastUserInput: '/prompt-optimizer off' });
+    const refOnlyText = getInjectedText(runHook({
+      conversationId: refOnlyConv,
+      initialNumSteps: 2,
+      lastUserInput: '/prompt-optimizer reframe 只输出优化后的提示词：动效丝滑点',
+    }));
+    assert(
+      refOnlyText.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      refOnlyText.includes('references/reframe.md') &&
+      refOnlyText.includes('Output only the reframed prompt as plain text') &&
+      !refOnlyText.includes('[PROMPT-OPTIMIZER NEXT-STEP]'),
+      '43c.1 reframe optimizeOnly strips reframe prefix and emits plain-text instruction'
+    );
+    const afterRefOnly = runHook({
+      conversationId: refOnlyConv,
+      transcriptPath: refTx,
+      initialNumSteps: 4,
+      lastUserInput: '再帮我写个周报',
+    });
+    assert.deepStrictEqual(afterRefOnly, {}, '43c.2 reframe optimizeOnly must not leave explicitRewrite active in off mode');
+
+    // 43d. Word boundary negative case: reframed is NOT treated as reframe
+    const refBoundary = getInjectedText(runHook({
+      conversationId: 'conv-reframe-boundary',
+      initialNumSteps: 1,
+      lastUserInput: '/prompt-optimizer reframed 动效丝滑点',
+    }));
+    assert(
+      refBoundary.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      refBoundary.includes('sections 2–3') &&
+      !refBoundary.includes('references/reframe.md'),
+      '43d reframed must not trigger reframe.md'
+    );
+  }
+
+  console.log('All 43 prompt-optimizer hook test groups passed.');
 } finally {
   fs.rmSync(tmpState, { recursive: true, force: true });
 }

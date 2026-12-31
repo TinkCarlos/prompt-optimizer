@@ -459,6 +459,57 @@ try {
     'Codex follow-up emits anti-momentum reset and places ROUTER last'
   );
 
+  // /prompt-optimizer reframe routing, multi-section confirmation, Codex Stop, and optimizeOnly
+  {
+    const longReframe = [
+      '## 1. 高杠杆专家术语',
+      '- ' + '乐观更新（optimistic UI）与回滚语义。'.repeat(120),
+      '---',
+      '### 优化后的提示词',
+      '',
+      '> 采用乐观更新并在服务端拒绝时原子回滚列表状态。',
+      '',
+      '使用这个提示词？（同意 / 修改 / 按原话）',
+    ].join('\n');
+    const refTx = path.join(tmp, 'reframe-claude.jsonl');
+    fs.writeFileSync(refTx, JSON.stringify({
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text: longReframe }] },
+    }) + '\n', 'utf8');
+
+    context('claude', { session_id: 's-claude-reframe', prompt: '/prompt-optimizer off' });
+    const claudeRef = context('claude', { session_id: 's-claude-reframe', prompt: '/prompt-optimizer reframe 列表点击别卡' });
+    assert(
+      claudeRef.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      claudeRef.includes('references/reframe.md') &&
+      claudeRef.includes('full 1–4 reframe structure') &&
+      !claudeRef.includes('[PROMPT-OPTIMIZER NEXT-STEP]')
+    );
+    const claudeRefConfirm = context('claude', { session_id: 's-claude-reframe', transcript_path: refTx, prompt: '同意' });
+    assert(claudeRefConfirm.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+
+    const claudeRefOnly = context('claude', {
+      session_id: 's-claude-refonly',
+      prompt: '/prompt-optimizer reframe 只输出优化后的提示词：列表点击别卡',
+    });
+    assert(
+      claudeRefOnly.includes('[PROMPT-OPTIMIZER EXPLICIT]') &&
+      claudeRefOnly.includes('references/reframe.md') &&
+      claudeRefOnly.includes('Output only the reframed prompt as plain text') &&
+      !claudeRefOnly.includes('[PROMPT-OPTIMIZER NEXT-STEP]')
+    );
+
+    context('codex', { session_id: 's-codex-reframe', turn_id: 't1', prompt: '/prompt-optimizer off' });
+    const codexRef = context('codex', { session_id: 's-codex-reframe', turn_id: 't2', prompt: '$prompt-optimizer reframe 列表点击别卡' });
+    assert(codexRef.includes('[PROMPT-OPTIMIZER EXPLICIT]') && codexRef.includes('references/reframe.md'));
+    assert.strictEqual(
+      run('codex', { session_id: 's-codex-reframe', hook_event_name: 'Stop', turn_id: 't2', last_assistant_message: longReframe }),
+      ''
+    );
+    const codexRefConfirm = context('codex', { session_id: 's-codex-reframe', turn_id: 't3', prompt: 'approve' });
+    assert(codexRefConfirm.includes('[PROMPT-OPTIMIZER PENDING-REPLY]'));
+  }
+
   console.log('All cross-host (Claude Code / Codex) hook tests passed.');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

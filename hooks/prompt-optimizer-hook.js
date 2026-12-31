@@ -5,7 +5,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const {
-  BYPASS_PREFIX_RE, isControlCommand, isConfigArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
+  BYPASS_PREFIX_RE, isControlCommand, isConfigArg, parseReframeArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
   shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
   nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
 } = require('./prompt-optimizer-policy.cjs');
@@ -341,7 +341,7 @@ function saveFailed() {
   return out(wrapContext('[PROMPT-OPTIMIZER CONFIG] Could not save settings. Report the failure and do nothing else.'));
 }
 
-function handleCommand(payload, previous, argText, optimizeOnly) {
+function handleCommand(payload, previous, argText, optimizeOnly, isReframe = false) {
   const sessionId = String(payload.session_id || 'default');
   const trimmed = argText.trim();
   const lower = trimmed.toLowerCase();
@@ -393,7 +393,7 @@ function handleCommand(payload, previous, argText, optimizeOnly) {
       writeSession(sessionId, { ...previous, confirmedOptimizerReply: false, explicitRewrite: false, confirmationTurn: '', suppressNext: nextSuppress });
     }
   }
-  return out(wrapContext(gateInstruction(true, SKILL_PATH, optimizeOnly)));
+  return out(wrapContext(gateInstruction(true, SKILL_PATH, optimizeOnly, false, isReframe)));
 }
 
 function main() {
@@ -447,12 +447,13 @@ function main() {
   }
   const { rewriteEnabled, nextEnabled: nextModeEnabled } = resolveModes(previous);
   const isBypass = BYPASS_PREFIX_RE.test(prompt);
+  const reframe = cmdMatch ? parseReframeArg(cmdArg) : { isReframe: false, body: cmdArg };
   const optimizeOnly = cmdMatch
-    ? isOptimizeOnly(cmdArg, true)
+    ? isOptimizeOnly(reframe.isReframe ? reframe.body : cmdArg, true)
     : (rewriteEnabled && !isBypass && isOptimizeOnly(prompt, false));
-  const isMetaCmd = Boolean(cmdMatch && cmdArg && !optimizeOnly && !isConfigArg(cmdArg) && isSkillMetaRequest(cmdArg));
+  const isMetaCmd = Boolean(cmdMatch && cmdArg && !reframe.isReframe && !optimizeOnly && !isConfigArg(cmdArg) && isSkillMetaRequest(cmdArg));
 
-  if (cmdMatch && !isMetaCmd) return handleCommand(payload, previous, cmdArg, optimizeOnly);
+  if (cmdMatch && !isMetaCmd) return handleCommand(payload, previous, cmdArg, optimizeOnly, reframe.isReframe);
 
   const nextState = {
     ...previous,

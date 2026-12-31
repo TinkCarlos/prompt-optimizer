@@ -21,6 +21,15 @@ function isConfigArg(argText) {
     lower === 'next default on' || lower === 'next default off';
 }
 
+const REFRAME_PREFIX_RE = /^reframe(?:$|[\s:：]+)/i;
+
+function parseReframeArg(argText) {
+  const trimmed = String(argText || '').trim();
+  const match = REFRAME_PREFIX_RE.exec(trimmed);
+  if (!match) return { isReframe: false, body: trimmed };
+  return { isReframe: true, body: trimmed.slice(match[0].length).trim() };
+}
+
 function atomicWrite(file, content) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
@@ -134,24 +143,52 @@ function shouldOmitNext(text) {
   });
 }
 
-// Language-neutral: a short reply made of a heading immediately followed by a blockquote (and confirmation line) is the optimized prompt.
-function looksLikeOptimizedPrompt(text) {
-  const t = stripCodeFences(text);
-  if (!t || t.length > 3000) return false;
-  if (/(?:^|\n)---+\s*(?:\n|$)/.test(t)) return false;
-  const lines = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+const CONFIRM_TRAILING_RE = /[?？]\s*$|\(\s*(?:同意|修改|按?原话)\s*\/\s*(?:同意|修改|按?原话)(?:\s*\/\s*(?:同意|修改|按?原话))?\s*\)|\(\s*approve\s*\/\s*edit(?:\s*\/\s*use original)?\s*\)|（\s*(?:同意|修改|按?原话)\s*\/\s*(?:同意|修改|按?原话)(?:\s*\/\s*(?:同意|修改|按?原话))?\s*）/i;
+
+function isConfirmationBlock(lines, allowLocalized) {
   if (lines.length < 2) return false;
   if (!/^#{2,4}\s+\S/.test(lines[0])) return false;
-  if (lines.slice(1).some((l) => /^#{1,6}\s+\S/.test(l))) return false;
+  if (lines.slice(1).some((l) => /^#{1,6}\s+\S/.test(l) || /^---+$/.test(l))) return false;
   if (!/^>\s*\S/.test(lines[1])) return false;
   let idx = 1;
   while (idx < lines.length && /^>/.test(lines[idx])) idx++;
   const trailing = lines.slice(idx);
   if (trailing.length > 2) return false;
-  if (OPTIMIZER_HEADING_RE.test(lines[0])) return true;
-  if (t.length > 2000 || lines.length > 12 || trailing.length === 0) return false;
+  if (OPTIMIZER_HEADING_RE.test(lines[0])) {
+    if (!allowLocalized) {
+      return trailing.length >= 1 && trailing.some((l) => CONFIRM_TRAILING_RE.test(l)) &&
+        !/^>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(lines[1]);
+    }
+    return true;
+  }
+  if (!allowLocalized) return false;
+  if (lines.length > 12 || trailing.length === 0) return false;
   if (/^>\s*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(lines[1])) return false;
   return true;
+}
+
+// Language-neutral: a short reply made of a heading immediately followed by a blockquote (and confirmation line) is the optimized prompt.
+// Also recognizes multi-section /prompt-optimizer reframe replies ending with an explicit optimized-prompt confirmation block.
+function looksLikeOptimizedPrompt(text) {
+  const t = stripCodeFences(text);
+  if (!t || t.length > 20000) return false;
+  const lines = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length < 2) return false;
+  if (t.length <= 3000 && !/(?:^|\n)---+\s*(?:\n|$)/.test(t) && /^#{2,4}\s+\S/.test(lines[0]) && !lines.slice(1).some((l) => /^#{1,6}\s+\S/.test(l))) {
+    if (!OPTIMIZER_HEADING_RE.test(lines[0]) && t.length > 2000) return false;
+    return isConfirmationBlock(lines, true);
+  }
+  let lastHeadingIdx = -1;
+  for (let i = lines.length - 1; i >= 1; i--) {
+    if (/^#{1,6}\s+\S/.test(lines[i])) {
+      lastHeadingIdx = i;
+      break;
+    }
+  }
+  if (lastHeadingIdx <= 0) return false;
+  const tailLines = lines.slice(lastHeadingIdx);
+  if (tailLines.join('\n').length > 3000) return false;
+  return isConfirmationBlock(tailLines, false);
 }
 
 function unwrapHarnessPrompt(text) {
@@ -212,7 +249,14 @@ function isOptimizeOnly(text, explicit = false) {
   return remClauses.length > 0 && remClauses.every((part) => noExecution.test(part) || inContextOutputOnly.test(part) || explicitClauseOnly.test(part));
 }
 
-function gateInstruction(isExplicit, skillPath, optimizeOnly = false, isFollowUp = false) {
+function gateInstruction(isExplicit, skillPath, optimizeOnly = false, isFollowUp = false, isReframe = false) {
+  if (isExplicit && isReframe) {
+    const reframePath = path.join(path.dirname(skillPath), 'references', 'reframe.md');
+    if (optimizeOnly) {
+      return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing. Read ${reframePath} and elevate the request with high-leverage expert/cross-domain terms. Output only the reframed prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion. Do not execute the task or modify files.`;
+    }
+    return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing. Read ${reframePath} (and ${skillPath} section 3) and output the full 1–4 reframe structure in the user's language, ending with the localized ### Optimized Prompt heading, blockquote, and approval question. Wait. Do not execute the task or modify files.`;
+  }
   const format = optimizeOnly ? ' Output only the optimized prompt as plain text: no heading, blockquote, confirmation line, or next-step suggestion.' : '';
   if (isExplicit) {
     return `[PROMPT-OPTIMIZER EXPLICIT]\nSkip the REWRITE/SKIP routing. Read ${skillPath} sections 2–3. Name the operation with its precise technical term or standard acronym.${format || ' Show only the localized heading, blockquote and approval question. Wait.'} Do not execute the task or modify files.`;
@@ -390,7 +434,7 @@ function nextReason(reply) {
 }
 
 module.exports = {
-  BYPASS_PREFIX_RE, CONTROL_CMD_RE, isControlCommand, isConfigArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
+  BYPASS_PREFIX_RE, CONTROL_CMD_RE, isControlCommand, isConfigArg, parseReframeArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
   OMIT_NEXT_RE, shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
   nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
 };

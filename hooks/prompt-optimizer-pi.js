@@ -5,7 +5,7 @@
 
 const fs = require('fs');
 const {
-  BYPASS_PREFIX_RE, isControlCommand, isConfigArg, atomicWrite, readModeFile,
+  BYPASS_PREFIX_RE, isControlCommand, isConfigArg, parseReframeArg, atomicWrite, readModeFile,
   shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
   nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
 } = require('./prompt-optimizer-policy.cjs');
@@ -360,7 +360,8 @@ function promptOptimizerExtension(pi) {
         return;
       }
 
-      if (isOptimizeOnly(trimmed, true) || !isSkillMetaRequest(trimmed)) {
+      const reframe = parseReframeArg(trimmed);
+      if (reframe.isReframe || isOptimizeOnly(trimmed, true) || !isSkillMetaRequest(trimmed)) {
         pendingExplicitPrompts.push(trimmed);
         if (pendingExplicitPrompts.length > MAX_PENDING_EXPLICIT) {
           pendingExplicitPrompts.shift();
@@ -446,9 +447,10 @@ function promptOptimizerExtension(pi) {
 
     const matchedExplicit = consumePendingExplicit(rawText, expanded);
     if (matchedExplicit !== null) {
-      const optimizeOnly = isOptimizeOnly(matchedExplicit, true);
+      const reframe = parseReframeArg(matchedExplicit);
+      const optimizeOnly = isOptimizeOnly(reframe.isReframe ? reframe.body : matchedExplicit, true);
       explicitConfirmChain = !optimizeOnly;
-      return injectSection(event, gateInstruction(true, skillPath, optimizeOnly));
+      return injectSection(event, gateInstruction(true, skillPath, optimizeOnly, false, reframe.isReframe));
     }
 
     const cmdMatch = rawText ? parsePromptOptimizerCmd(rawText) : null;
@@ -459,10 +461,11 @@ function promptOptimizerExtension(pi) {
         if (failure) return injectSection(event, '[PROMPT-OPTIMIZER CONFIG] ' + failure + ' Report the failure and do nothing else.');
         return injectSection(event, formatConfigInstruction(argText, resolveEffectiveModes(getEntries(ctx))));
       }
-      const optimizeOnly = isOptimizeOnly(argText, true);
-      if (optimizeOnly || !isSkillMetaRequest(argText)) {
+      const reframe = parseReframeArg(argText);
+      const optimizeOnly = isOptimizeOnly(reframe.isReframe ? reframe.body : argText, true);
+      if (reframe.isReframe || optimizeOnly || !isSkillMetaRequest(argText)) {
         explicitConfirmChain = !optimizeOnly;
-        return injectSection(event, gateInstruction(true, skillPath, optimizeOnly));
+        return injectSection(event, gateInstruction(true, skillPath, optimizeOnly, false, reframe.isReframe));
       }
     }
 

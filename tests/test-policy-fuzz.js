@@ -11,6 +11,7 @@ const {
   BYPASS_PREFIX_RE,
   isControlCommand,
   isConfigArg,
+  parseReframeArg,
   shouldOmitNext,
   isSkillMetaRequest,
   isOptimizeOnly,
@@ -604,4 +605,81 @@ test('seeded mutational fuzz loop preserves safety and cross-function invariants
     }
     assert.ok(elapsed < RE_LIMIT_MS, ctx(`fuzz iteration took ${elapsed.toFixed(2)}ms`, input));
   }
+});
+
+test('parseReframeArg and multi-section looksLikeOptimizedPrompt properties', () => {
+  // Positive separators, case-insensitivity, and empty body
+  for (const [input, expectedBody] of [
+    ['reframe', ''],
+    ['REFRAME', ''],
+    ['reframe 动效丝滑点', '动效丝滑点'],
+    ['Reframe: 动效丝滑点', '动效丝滑点'],
+    ['reframe：动效丝滑点', '动效丝滑点'],
+    ['reframe\n动效丝滑点', '动效丝滑点'],
+    ['  reframe   动效丝滑点  ', '动效丝滑点'],
+  ]) {
+    const parsed = parseReframeArg(input);
+    assert.deepEqual(parsed, { isReframe: true, body: expectedBody }, ctx('parseReframeArg positive', input));
+  }
+  // Word-boundary and empty negatives
+  for (const bad of ['', '   ', null, undefined, 'reframed 动效丝滑点', 'reframe-ui 动效丝滑点', 'reframe_it', 'please reframe']) {
+    const parsed = parseReframeArg(bad);
+    assert.equal(parsed.isReframe, false, ctx('parseReframeArg negative', bad));
+  }
+
+  // Multi-section positives (>3000 chars, optional disambiguation / numbered list without #, divider, ZH & EN)
+  const longIntro = '1. 术语：土狼时间（coyote time）与顿帧（hitstop）。\n'.repeat(100);
+  const zhMulti = `${longIntro}---\n### 优化后的提示词\n\n> 在跳跃边缘加入土狼时间并配合 hitstop 反馈。\n\n使用这个提示词？（同意 / 修改 / 按原话）`;
+  assert.ok(zhMulti.length > 3000);
+  assert.equal(looksLikeOptimizedPrompt(zhMulti), true, 'ZH multi-section with numbered intro >3000 chars');
+  assert.equal(nextReason(zhMulti), undefined, 'ZH multi-section suppresses nextReason');
+
+  const enMulti = `## Disambiguation\nCould be latency or frame pacing.\n## 1. Terms\n${'frame pacing '.repeat(260)}\n### Optimized Prompt\n\n> Measure and optimize frame pacing.\n\nUse this prompt? (approve / edit / use original)`;
+  assert.ok(enMulti.length > 3000);
+  assert.equal(looksLikeOptimizedPrompt(enMulti), true, 'EN multi-section >3000 chars');
+  assert.equal(nextReason(enMulti), undefined, 'EN multi-section suppresses nextReason');
+
+  // Multi-section negatives
+  assert.equal(
+    looksLikeOptimizedPrompt(`## 1. Report\nDetails.\n### 优化后的提示词\n\n> ${'x'.repeat(3005)}\n\n使用这个提示词？（同意 / 修改）`),
+    false,
+    'multi-section tail >3000 chars'
+  );
+  assert.equal(
+    looksLikeOptimizedPrompt('## 1. Report\nDetails.\n### 优化后的提示词\n\n> Draft prompt.\n\n以上供参考。'),
+    false,
+    'multi-section tail without confirmation wording'
+  );
+  assert.equal(
+    looksLikeOptimizedPrompt('## 1. Report\nDetails.\n### Optimized Prompt (Example)\n\n> Draft prompt.\n\nThis editor kept the original line.'),
+    false,
+    'multi-section report prose containing original/editor must not false-positive'
+  );
+  assert.equal(
+    looksLikeOptimizedPrompt('## 1. Report\nDetails.\n### 优化后的提示词\n\n> Draft prompt.\n\n---\n同意吗？'),
+    false,
+    'multi-section tail containing --- divider'
+  );
+  assert.equal(
+    looksLikeOptimizedPrompt('## 1. Report\nDetails.\n### 优化后的提示词\n\n> [!NOTE] Reminder.\n\n使用这个提示词？（同意 / 修改）'),
+    false,
+    'multi-section alert callout'
+  );
+  assert.equal(
+    looksLikeOptimizedPrompt('## 1. Report\nDetails.\n### 优化后的提示词\n\n> Draft prompt.\n\nLine 1\nLine 2\n同意吗？'),
+    false,
+    'multi-section 3 trailing lines'
+  );
+  assert.equal(
+    looksLikeOptimizedPrompt('## 1. Report\nDetails.\n### Summary\n\n> Draft prompt.\n\nUse this prompt?'),
+    false,
+    'multi-section non-optimizer tail heading'
+  );
+
+  // 20k-char linear-time guard
+  const t0 = performance.now();
+  looksLikeOptimizedPrompt(`## 1. Long\n${'a'.repeat(19500)}\n### 优化后的提示词\n> ok\n同意吗？`);
+  looksLikeOptimizedPrompt('a'.repeat(20050));
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < RE_LIMIT_MS, `20k-char looksLikeOptimizedPrompt took ${elapsed.toFixed(2)}ms`);
 });
