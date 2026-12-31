@@ -2479,7 +2479,287 @@ try {
     );
   }
 
-  console.log('All 43 prompt-optimizer hook test groups passed.');
+  // 44. Same-turn Stop-hook continuation deduplication (long-turn refresh, compaction refresh, cmdStop,
+  // compact transcript_full fallback, negative cases, cross-turn isolation, and persisted suggestionGivenAt)
+  {
+    const validSuggestionReply = [
+      '已按要求完成全部改动与定向验证。',
+      '',
+      '---',
+      '**下一步建议**',
+      '',
+      '请先核对线上配置与本地构建产物版本一致，再抽查一条主流程日志确认无异常。',
+    ].join('\n');
+
+    // 44a. Valid suggestion earlier in the same turn suppresses long-turn refresh, compaction refresh, and cmdStop
+    const tx44Dir = path.join(tmpState, 'group44');
+    fs.mkdirSync(tx44Dir, { recursive: true });
+    const conv44a = 'conv-44a-dedupe';
+    const tx44a = path.join(tx44Dir, '44a.jsonl');
+    const u44a = '<USER_REQUEST>\n修复导出流水线超时并补齐测试\n</USER_REQUEST>';
+    const rows44a = [
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u44a },
+    ];
+    const write44a = (rows) => fs.writeFileSync(tx44a, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    write44a(rows44a);
+    res = runHook({ conversationId: conv44a, transcriptPath: tx44a, initialNumSteps: 2, lastUserInput: u44a });
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER ROUTER]') && getInjectedText(res).includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '44a.0 Initial turn emits ROUTER + NEXT-STEP');
+
+    rows44a.push(
+      { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: validSuggestionReply },
+      { step_index: 4, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'Stop hook blocked termination: 开发收尾复核未通过' },
+    );
+    write44a(rows44a);
+    res = runHook({ conversationId: conv44a, transcriptPath: tx44a, initialNumSteps: 22, lastUserInput: u44a });
+    assert.deepStrictEqual(res, {}, '44a.1 Long-turn refresh stays silent after prior valid suggestion in same turn');
+
+    rows44a.push({ step_index: 24, type: 'CHECKPOINT', content: '# Resuming from a compaction' });
+    write44a(rows44a);
+    res = runHook({ conversationId: conv44a, transcriptPath: tx44a, initialNumSteps: 25, lastUserInput: u44a });
+    assert.deepStrictEqual(res, {}, '44a.2 Compaction refresh stays silent after prior valid suggestion in same turn');
+
+    rows44a.push({ step_index: 26, type: 'PLANNER_RESPONSE', status: 'DONE', content: '已补齐复核记录，全部 3 项状态为 verified。' });
+    write44a(rows44a);
+    res = runHook({
+      conversationId: conv44a,
+      transcriptPath: tx44a,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: u44a,
+    }, undefined, { event: 'stop' });
+    assert.deepStrictEqual(res, {}, '44a.3 cmdStop stays silent when earlier settled reply in same turn already gave a valid suggestion');
+
+    // 44a.4 Cold cmdStop scan (no prior refresh wrote suggestionGivenAt) discovers step 3 and persists it
+    const conv44aCold = 'conv-44a-cold-stop';
+    const tx44aCold = path.join(tx44Dir, '44a-cold.jsonl');
+    fs.writeFileSync(tx44aCold, JSON.stringify({ step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u44a }) + '\n', 'utf8');
+    runHook({ conversationId: conv44aCold, transcriptPath: tx44aCold, initialNumSteps: 2, lastUserInput: u44a });
+    fs.writeFileSync(tx44aCold, rows44a.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const coldStop44a = runHook({
+      conversationId: conv44aCold,
+      transcriptPath: tx44aCold,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: u44a,
+    }, undefined, { event: 'stop' });
+    assert.deepStrictEqual(coldStop44a, {}, '44a.4 Cold cmdStop scan suppresses duplicate check');
+    const coldState44a = JSON.parse(fs.readFileSync(path.join(tmpState, 'prompt-optimizer', 'turn-' + crypto.createHash('sha256').update(conv44aCold).digest('hex').slice(0, 16) + '.json'), 'utf8'));
+    assert.strictEqual(coldState44a.suggestionGivenAt, 3, '44a.4 Cold cmdStop scan persists suggestionGivenAt=3');
+
+    // 44b. Compact transcript truncated earlier reply falls back to sibling transcript_full.jsonl
+    const dir44b = path.join(tx44Dir, '44b');
+    fs.mkdirSync(dir44b, { recursive: true });
+    const conv44b = 'conv-44b-truncated';
+    const tx44b = path.join(dir44b, 'transcript.jsonl');
+    const full44b = path.join(dir44b, 'transcript_full.jsonl');
+    const u44b = '<USER_REQUEST>\n排查登录态丢失并修复刷新逻辑\n</USER_REQUEST>';
+    const ts44b = '2026-12-31T08:45:47Z';
+    const truncRows44b = [
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u44b },
+    ];
+    fs.writeFileSync(tx44b, truncRows44b.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    res = runHook({ conversationId: conv44b, transcriptPath: tx44b, initialNumSteps: 2, lastUserInput: u44b });
+    assert(getInjectedText(res).includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '44b.0 Initial turn emits NEXT-STEP');
+
+    const fullReply44b = { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: ts44b, content: validSuggestionReply };
+    truncRows44b.push(
+      { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: ts44b, content: '', truncated_fields: ['content'] },
+      { step_index: 4, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'Stop hook blocked termination: 补齐记录' },
+    );
+    fs.writeFileSync(tx44b, truncRows44b.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    fs.writeFileSync(full44b, JSON.stringify(fullReply44b) + '\n', 'utf8');
+    res = runHook({ conversationId: conv44b, transcriptPath: tx44b, initialNumSteps: 22, lastUserInput: u44b });
+    assert.deepStrictEqual(res, {}, '44b.1 Long-turn refresh resolves truncated earlier reply via transcript_full.jsonl');
+
+    truncRows44b.push({ step_index: 23, type: 'PLANNER_RESPONSE', status: 'DONE', content: '已修复并重新核验。' });
+    fs.writeFileSync(tx44b, truncRows44b.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    res = runHook({
+      conversationId: conv44b,
+      transcriptPath: tx44b,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: u44b,
+    }, undefined, { event: 'stop' });
+    assert.deepStrictEqual(res, {}, '44b.2 cmdStop resolves truncated earlier reply via transcript_full.jsonl');
+
+    // 44b.3 Cold cmdStop scan resolves truncated earlier reply directly from transcript_full.jsonl without prior refresh
+    const conv44bCold = 'conv-44b-cold-stop';
+    const dir44bCold = path.join(tx44Dir, '44b-cold');
+    fs.mkdirSync(dir44bCold, { recursive: true });
+    const tx44bCold = path.join(dir44bCold, 'transcript.jsonl');
+    fs.writeFileSync(tx44bCold, JSON.stringify({ step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u44b }) + '\n', 'utf8');
+    runHook({ conversationId: conv44bCold, transcriptPath: tx44bCold, initialNumSteps: 2, lastUserInput: u44b });
+    fs.writeFileSync(tx44bCold, truncRows44b.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    fs.writeFileSync(path.join(dir44bCold, 'transcript_full.jsonl'), JSON.stringify(fullReply44b) + '\n', 'utf8');
+    const coldStop44b = runHook({
+      conversationId: conv44bCold,
+      transcriptPath: tx44bCold,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: u44b,
+    }, undefined, { event: 'stop' });
+    assert.deepStrictEqual(coldStop44b, {}, '44b.3 Cold cmdStop scan resolves truncated reply via transcript_full.jsonl');
+    const coldState44b = JSON.parse(fs.readFileSync(path.join(tmpState, 'prompt-optimizer', 'turn-' + crypto.createHash('sha256').update(conv44bCold).digest('hex').slice(0, 16) + '.json'), 'utf8'));
+    assert.strictEqual(coldState44b.suggestionGivenAt, 3, '44b.3 Cold cmdStop scan persists suggestionGivenAt=3');
+
+    // 44b.4 Mismatched created_at in transcript_full.jsonl must NOT suppress
+    const conv44bMismatch = 'conv-44b-mismatch';
+    const dir44bMis = path.join(tx44Dir, '44b-mis');
+    fs.mkdirSync(dir44bMis, { recursive: true });
+    const tx44bMis = path.join(dir44bMis, 'transcript.jsonl');
+    fs.writeFileSync(tx44bMis, JSON.stringify({ step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u44b }) + '\n', 'utf8');
+    runHook({ conversationId: conv44bMismatch, transcriptPath: tx44bMis, initialNumSteps: 2, lastUserInput: u44b });
+    fs.writeFileSync(tx44bMis, truncRows44b.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    fs.writeFileSync(path.join(dir44bMis, 'transcript_full.jsonl'), JSON.stringify({ ...fullReply44b, created_at: '2026-12-31T00:00:00Z' }) + '\n', 'utf8');
+    const misStop44b = runHook({
+      conversationId: conv44bMismatch,
+      transcriptPath: tx44bMis,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: u44b,
+    }, undefined, { event: 'stop' });
+    assert.strictEqual(misStop44b.decision, 'continue', '44b.4 Mismatched created_at in transcript_full must fail open to continue');
+
+    // 44c. Negative cases: non-suggestion, unsettled tool_calls, fenced code block, and placeholder must NOT suppress
+    const negCases = [
+      ['plain', { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: '已完成修复，正在整理收尾说明。' }],
+      ['tool-calls', { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: validSuggestionReply, tool_calls: [{ name: 'run_command' }] }],
+      ['non-done', { step_index: 3, type: 'PLANNER_RESPONSE', status: 'RUNNING', content: validSuggestionReply }],
+      ['optimizer-prompt', { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: '### 优化后的提示词\n\n> 制作一份 PPT。\n\n确认使用这条提示词吗？（同意 / 修改 / 按原话）' }],
+      ['fenced', { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: '示例格式如下：\n```markdown\n---\n**下一步建议**\n\n请检查日志。\n```' }],
+      ['placeholder', { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: '已完成。\n\n---\n**下一步建议**\n\n暂无建议' }],
+    ];
+    for (const [label, badRow] of negCases) {
+      const conv = `conv-44c-${label}`;
+      const tx = path.join(tx44Dir, `44c-${label}.jsonl`);
+      const u = `<USER_REQUEST>\n检查并修复任务 ${label}\n</USER_REQUEST>`;
+      const rows = [{ step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u }];
+      fs.writeFileSync(tx, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+      runHook({ conversationId: conv, transcriptPath: tx, initialNumSteps: 2, lastUserInput: u });
+      rows.push(
+        badRow,
+        { step_index: 4, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'Stop hook blocked termination: check' },
+      );
+      fs.writeFileSync(tx, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+      const refreshRes = getInjectedText(runHook({ conversationId: conv, transcriptPath: tx, initialNumSteps: 22, lastUserInput: u }));
+      assert(refreshRes.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), `44c.${label}.1 Must still emit long-turn refresh`);
+
+      rows.push({ step_index: 23, type: 'PLANNER_RESPONSE', status: 'DONE', content: '已补齐。' });
+      fs.writeFileSync(tx, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+      const stopRes44c = runHook({
+        conversationId: conv,
+        transcriptPath: tx,
+        fullyIdle: true,
+        terminationReason: 'NO_TOOL_CALL',
+        lastUserInput: u,
+      }, undefined, { event: 'stop' });
+      assert.strictEqual(stopRes44c.decision, 'continue', `44c.${label}.2 cmdStop must still continue`);
+    }
+
+    // 44d. Cross-turn isolation: Turn 1 suggestion does NOT suppress Turn 2 refresh or cmdStop
+    const conv44d = 'conv-44d-crossturn';
+    const tx44d = path.join(tx44Dir, '44d.jsonl');
+    const u44d1 = '<USER_REQUEST>\n第一轮：检查缓存配置\n</USER_REQUEST>';
+    const u44d2 = '<USER_REQUEST>\n第二轮：补充接口限流测试\n</USER_REQUEST>';
+    const rows44d = [
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u44d1 },
+    ];
+    fs.writeFileSync(tx44d, rows44d.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    runHook({ conversationId: conv44d, transcriptPath: tx44d, initialNumSteps: 2, lastUserInput: u44d1 });
+    rows44d.push(
+      { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: validSuggestionReply },
+      { step_index: 10, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u44d2 },
+    );
+    fs.writeFileSync(tx44d, rows44d.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const turn2Init = getInjectedText(runHook({ conversationId: conv44d, transcriptPath: tx44d, initialNumSteps: 11, lastUserInput: u44d2 }));
+    assert(turn2Init.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '44d.1 Turn 2 emits NEXT-STEP');
+    const turn2Refresh = getInjectedText(runHook({ conversationId: conv44d, transcriptPath: tx44d, initialNumSteps: 30, lastUserInput: u44d2 }));
+    assert(turn2Refresh.includes('[PROMPT-OPTIMIZER NEXT-STEP]') && turn2Refresh.includes('Long-turn reminder'), '44d.2 Turn 2 still refreshes after >=16 steps despite Turn 1 suggestion');
+    rows44d.push({ step_index: 31, type: 'PLANNER_RESPONSE', status: 'DONE', content: '接口限流测试已完成。' });
+    fs.writeFileSync(tx44d, rows44d.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const turn2Stop = runHook({
+      conversationId: conv44d,
+      transcriptPath: tx44d,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: u44d2,
+    }, undefined, { event: 'stop' });
+    assert.strictEqual(turn2Stop.decision, 'continue', '44d.3 Turn 2 cmdStop still continues without suggestion');
+
+    // 44e. Persisted suggestionGivenAt survives after early suggestion scrolls outside default 1MB stop tail window
+    const conv44e = 'conv-44e-persisted';
+    const tx44e = path.join(tx44Dir, '44e.jsonl');
+    const u44e = '<USER_REQUEST>\n重构构建脚本并验证产物\n</USER_REQUEST>';
+    const rows44e = [
+      { step_index: 1, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: u44e },
+    ];
+    fs.writeFileSync(tx44e, rows44e.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    runHook({ conversationId: conv44e, transcriptPath: tx44e, initialNumSteps: 2, lastUserInput: u44e });
+    rows44e.push({ step_index: 2, type: 'PLANNER_RESPONSE', status: 'DONE', content: validSuggestionReply });
+    fs.writeFileSync(tx44e, rows44e.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const firstStop44e = runHook({
+      conversationId: conv44e,
+      transcriptPath: tx44e,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: u44e,
+    }, undefined, { event: 'stop' });
+    assert.deepStrictEqual(firstStop44e, {}, '44e.1 First stop with valid suggestion returns {}');
+
+    const state44eFile = path.join(tmpState, 'prompt-optimizer', 'turn-' + crypto.createHash('sha256').update(conv44e).digest('hex').slice(0, 16) + '.json');
+    const state44e = JSON.parse(fs.readFileSync(state44eFile, 'utf8'));
+    assert.strictEqual(state44e.suggestionGivenAt, 2, '44e.2 cmdStop persists suggestionGivenAt');
+
+    const bigPad = JSON.stringify({ step_index: 10, type: 'GENERIC', content: 'z'.repeat(8000) }) + '\n';
+    const fd44e = fs.openSync(tx44e, 'a');
+    for (let i = 0; i < 160; i++) fs.writeSync(fd44e, bigPad); // ~1.28MB
+    fs.writeSync(fd44e, JSON.stringify({ step_index: 180, type: 'CHECKPOINT', content: '# Resuming from a compaction' }) + '\n');
+    fs.closeSync(fd44e);
+    assert.deepStrictEqual(
+      runHook({ conversationId: conv44e, transcriptPath: tx44e, initialNumSteps: 181, lastUserInput: u44e }),
+      {},
+      '44e.3 Persisted suggestionGivenAt suppresses refresh after compaction + >1MB tail'
+    );
+    fs.appendFileSync(tx44e, JSON.stringify({ step_index: 182, type: 'PLANNER_RESPONSE', status: 'DONE', content: '构建脚本收尾完成。' }) + '\n', 'utf8');
+    assert.deepStrictEqual(
+      runHook({
+        conversationId: conv44e,
+        transcriptPath: tx44e,
+        fullyIdle: true,
+        terminationReason: 'NO_TOOL_CALL',
+        lastUserInput: u44e,
+      }, undefined, { event: 'stop' }),
+      {},
+      '44e.4 Persisted suggestionGivenAt suppresses cmdStop after >1MB tail'
+    );
+
+    // 44f. Unknown turn boundary (stepNum == null && initialNumSteps == null) with no USER_INPUT in tail must NOT suppress using Turn 1 suggestion
+    const conv44f = 'conv-44f-null-boundary';
+    const tx44f = path.join(tx44Dir, '44f.jsonl');
+    const u44f = '<USER_REQUEST>\n新回合：补齐告警阈值校验\n</USER_REQUEST>';
+    fs.writeFileSync(tx44f, JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', content: validSuggestionReply }) + '\n', 'utf8');
+    runHook({ conversationId: conv44f, transcriptPath: tx44f, lastUserInput: u44f });
+    const state44fFile = path.join(tmpState, 'prompt-optimizer', 'turn-' + crypto.createHash('sha256').update(conv44f).digest('hex').slice(0, 16) + '.json');
+    const state44fInit = JSON.parse(fs.readFileSync(state44fFile, 'utf8'));
+    assert.strictEqual(state44fInit.stepNum, null, '44f.0 stepNum is null when USER_INPUT absent');
+    assert.strictEqual(state44fInit.initialNumSteps, null, '44f.0 initialNumSteps is null when omitted');
+    fs.appendFileSync(tx44f, JSON.stringify({ step_index: 20, type: 'CHECKPOINT', content: '# Resuming from a compaction' }) + '\n', 'utf8');
+    const refresh44f = getInjectedText(runHook({ conversationId: conv44f, transcriptPath: tx44f, lastUserInput: u44f }));
+    assert(refresh44f.includes('[PROMPT-OPTIMIZER NEXT-STEP]'), '44f.1 Unknown turn boundary must still refresh on compaction instead of matching step 3');
+    const state44fAfterRefresh = JSON.parse(fs.readFileSync(state44fFile, 'utf8'));
+    assert.strictEqual(state44fAfterRefresh.suggestionGivenAt, undefined, '44f.2 Unknown turn boundary must not persist Turn 1 suggestionGivenAt');
+    fs.appendFileSync(tx44f, JSON.stringify({ step_index: 21, type: 'PLANNER_RESPONSE', status: 'DONE', content: '告警阈值校验已完成。' }) + '\n', 'utf8');
+    const stop44f = runHook({
+      conversationId: conv44f,
+      transcriptPath: tx44f,
+      fullyIdle: true,
+      terminationReason: 'NO_TOOL_CALL',
+      lastUserInput: u44f,
+    }, undefined, { event: 'stop' });
+    assert.strictEqual(stop44f.decision, 'continue', '44f.3 Unknown turn boundary cmdStop must fail safe to continue');
+  }
+
+  console.log('All 44 prompt-optimizer hook test groups passed.');
 } finally {
   fs.rmSync(tmpState, { recursive: true, force: true });
 }

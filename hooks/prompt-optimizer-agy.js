@@ -7,7 +7,7 @@ const fs = require('fs');
 const {
   BYPASS_PREFIX_RE, isControlCommand, isConfigArg, parseReframeArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
   shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
-  nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
+  nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason, hasValidSuggestion,
 } = require('./prompt-optimizer-policy.cjs');
 const os = require('os');
 const path = require('path');
@@ -303,6 +303,94 @@ function inspectTailFinishAndTruth(rows, fromIdx) {
   return { finished, truth };
 }
 
+function isSettledPlannerReply(row) {
+  return Boolean(
+    row &&
+    row.type === 'PLANNER_RESPONSE' &&
+    !(Array.isArray(row.tool_calls) && row.tool_calls.length > 0) &&
+    (!row.status || row.status === 'DONE')
+  );
+}
+
+function readTranscriptTailRows(file, maxBytes = 1024 * 1024) {
+  let fd = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    return readTranscriptSliceRows(fd, Math.max(0, size - maxBytes), size).rows;
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      process.stderr.write(`prompt-optimizer: tail read failed (${(err && (err.code || err.name)) || 'Error'})\n`);
+    }
+    return [];
+  } finally {
+    if (fd != null) {
+      try {
+        fs.closeSync(fd);
+      } catch (closeErr) {
+        if (!closeErr || closeErr.code !== 'EBADF') {
+          process.stderr.write(`prompt-optimizer: close failed (${(closeErr && (closeErr.code || closeErr.name)) || 'Error'})\n`);
+        }
+      }
+    }
+  }
+}
+
+function createFullRowResolver(transcriptPath, scanBytes = 16 * 1024 * 1024) {
+  let fullMap = null;
+  return (row) => {
+    if (!row || !Array.isArray(row.truncated_fields) || !row.truncated_fields.includes('content')) {
+      return row ? row.content : '';
+    }
+    if (!fullMap) {
+      fullMap = new Map();
+      const fullPath = path.join(path.dirname(transcriptPath), 'transcript_full.jsonl');
+      if (fullPath !== transcriptPath) {
+        const fullRows = readTranscriptTailRows(fullPath, scanBytes);
+        for (const r of fullRows) {
+          if (r && r.step_index != null) fullMap.set(Number(r.step_index), r);
+        }
+      }
+    }
+    const si = row.step_index != null ? Number(row.step_index) : null;
+    const full = si != null ? fullMap.get(si) : null;
+    if (
+      full &&
+      full.type === row.type &&
+      full.created_at === row.created_at &&
+      (!Array.isArray(full.truncated_fields) || !full.truncated_fields.includes('content'))
+    ) {
+      return full.content;
+    }
+    return row.content || '';
+  };
+}
+
+function findSuggestionStepInRows(rows, startIdx, minStep, resolveContent) {
+  let latest = null;
+  for (let i = Math.max(0, startIdx); i < rows.length; i++) {
+    const d = rows[i];
+    if (!isSettledPlannerReply(d)) continue;
+    const si = d.step_index != null ? Number(d.step_index) : null;
+    if (minStep != null) {
+      if (si == null && startIdx <= 0) continue;
+      if (si != null && si < minStep) continue;
+    }
+    const content = resolveContent ? resolveContent(d) : d.content;
+    if (hasValidSuggestion(content)) {
+      const step = si != null ? si : 0;
+      if (latest == null || step > latest) latest = step;
+    }
+  }
+  return latest;
+}
+
+function turnStartStepOf(state) {
+  if (state.stepNum != null) return state.stepNum + 1;
+  if (state.initialNumSteps != null) return state.initialNumSteps;
+  return null;
+}
+
 function inspectTranscript(payload, curBlocks, digest) {
   const result = {
     stepKey: null,
@@ -313,6 +401,8 @@ function inspectTranscript(payload, curBlocks, digest) {
     latestCheckpointStep: null,
     latestNextStepInjectStep: null,
     latestTailStep: null,
+    latestSuggestionStep: null,
+    currentTurnHasSuggestion: false,
   };
   const tpath = String(payload.transcriptPath || '');
   if (!tpath) return result;
@@ -326,6 +416,7 @@ function inspectTranscript(payload, curBlocks, digest) {
     // and then step backwards in bounded chunks until the latest user input and prior reply are visible.
     const size = fs.statSync(tpath).size;
     fd = fs.openSync(tpath, 'r');
+    const resolveContent = createFullRowResolver(tpath);
     let tailFirstComplete = size;
     let lastTailRows = [];
     let lastTailUserIdx = -1;
@@ -394,6 +485,19 @@ function inspectTranscript(payload, curBlocks, digest) {
         break;
       }
       if (start === 0) break;
+    }
+
+    if (lastTailUserIdx >= 0 && lastTailCurrentFlushed) {
+      const suggStep = findSuggestionStepInRows(lastTailRows, lastTailUserIdx + 1, null, resolveContent);
+      if (suggStep != null) {
+        result.latestSuggestionStep = suggStep;
+        result.currentTurnHasSuggestion = true;
+      }
+    } else if (lastTailUserIdx === -1) {
+      const suggStep = findSuggestionStepInRows(lastTailRows, 0, null, resolveContent);
+      if (suggStep != null) {
+        result.latestSuggestionStep = suggStep;
+      }
     }
 
     // For >16MB multi-compaction transcripts where the tail window had only tool/checkpoint rows,
@@ -466,6 +570,12 @@ function inspectTranscript(payload, curBlocks, digest) {
             return result;
           }
           if (d.type === 'PLANNER_RESPONSE') {
+            if (!sawLatestUser && result.latestSuggestionStep == null && isSettledPlannerReply(d)) {
+              const suggContent = resolveContent(d);
+              if (hasValidSuggestion(suggContent)) {
+                result.latestSuggestionStep = d.step_index != null ? Number(d.step_index) : 0;
+              }
+            }
             const content = String(d.content || '').trim();
             if (!content) continue;
             if (!sawLatestUser && tailSummary.truth) continue;
@@ -631,8 +741,19 @@ function claimTurnOrRefresh(convId, payload, tx, digest, outerMeta, nextEnabled,
     }
 
     if (isSameTurn) {
+      const baseState = upgradedState !== prev ? upgradedState : prev;
+      const turnStartStep = turnStartStepOf(baseState);
+      const txSuggestionStep = (
+        tx &&
+        tx.latestSuggestionStep != null &&
+        (tx.currentTurnHasSuggestion || (turnStartStep != null && tx.latestSuggestionStep >= turnStartStep))
+      ) ? tx.latestSuggestionStep : null;
+      const suggestionGivenAt = baseState.suggestionGivenAt != null ? baseState.suggestionGivenAt : txSuggestionStep;
       let stateToWrite = upgradedState !== prev ? upgradedState : null;
-      if (nextEnabled && prev && prev.nextEligible && prev.requestedAt == null) {
+      if (suggestionGivenAt != null && baseState.suggestionGivenAt == null) {
+        stateToWrite = { ...baseState, suggestionGivenAt };
+      }
+      if (nextEnabled && prev && prev.nextEligible && prev.requestedAt == null && suggestionGivenAt == null) {
         const lastNext = Math.max(
           prev.lastNextStepAt != null ? Number(prev.lastNextStepAt) : -1,
           tx && tx.latestNextStepInjectStep != null ? Number(tx.latestNextStepInjectStep) : -1
@@ -884,6 +1005,68 @@ function stopTail(file) {
   }
 }
 
+function stopRowsForTurn(transcriptPath, tailRows, turnStartStep) {
+  if (
+    tailRows.findLastIndex(isExplicitUserInput) !== -1 ||
+    tailRows.length === 0 ||
+    (turnStartStep != null && tailRows[0].step_index != null && Number(tailRows[0].step_index) <= turnStartStep)
+  ) {
+    return tailRows;
+  }
+  let fd = null;
+  try {
+    const size = fs.statSync(transcriptPath).size;
+    fd = fs.openSync(transcriptPath, 'r');
+    for (const maxBytes of [4 * 1024 * 1024, 16 * 1024 * 1024]) {
+      const start = Math.max(0, size - maxBytes);
+      const rows = readTranscriptSliceRows(fd, start, size).rows;
+      if (
+        start === 0 ||
+        rows.findLastIndex(isExplicitUserInput) !== -1 ||
+        (turnStartStep != null && rows.length > 0 && rows[0].step_index != null && Number(rows[0].step_index) <= turnStartStep)
+      ) {
+        return rows;
+      }
+    }
+    return readTranscriptSliceRows(fd, Math.max(0, size - 16 * 1024 * 1024), size).rows;
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      process.stderr.write(`prompt-optimizer: expand stop tail failed (${(err && (err.code || err.name)) || 'Error'})\n`);
+    }
+    return tailRows;
+  } finally {
+    if (fd != null) {
+      try {
+        fs.closeSync(fd);
+      } catch (closeErr) {
+        if (!closeErr || closeErr.code !== 'EBADF') {
+          process.stderr.write(`prompt-optimizer: close failed (${(closeErr && (closeErr.code || closeErr.name)) || 'Error'})\n`);
+        }
+      }
+    }
+  }
+}
+
+function recordSuggestionGiven(conversationId, file, payload, rows, stepIndex) {
+  const curText = extractUserText(payload.lastUserInput);
+  const digest = digestText(curText);
+  withTurnLock(conversationId, () => {
+    try {
+      const turn = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!turn.nextEligible || turn.digest !== digest || turn.lastNextStepAt < 0 ||
+          !(stepIndex >= turn.lastNextStepAt)) return;
+      const user = rows.findLast(isExplicitUserInput);
+      if (user && (turn.stepNum != null ? turn.stepNum !== user.step_index : !sameUserMessage(user, curText))) return;
+      if (turn.suggestionGivenAt != null) return;
+      atomicWrite(file, JSON.stringify({ ...turn, suggestionGivenAt: stepIndex }));
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        process.stderr.write(`prompt-optimizer: record suggestion failed (${(err && (err.code || err.name)) || 'Error'})\n`);
+      }
+    }
+  }, undefined);
+}
+
 function cmdStop(payload) {
   const { conversationId, transcriptPath, rootConversationId } = payload;
   if (!conversationId || !transcriptPath || payload.fullyIdle !== true ||
@@ -902,16 +1085,41 @@ function cmdStop(payload) {
   if (last?.type !== 'PLANNER_RESPONSE' || last.tool_calls?.length || last.truncated_fields?.includes('content') ||
       (last.status && last.status !== 'DONE')) return out({});
   const reason = nextReason(last.content);
-  if (!reason) return out({});
+  if (!reason) {
+    if (hasValidSuggestion(last.content)) {
+      recordSuggestionGiven(conversationId, file, payload, rows, last.step_index);
+    }
+    return out({});
+  }
 
-  const digest = digestText(extractUserText(payload.lastUserInput));
+  const curText = extractUserText(payload.lastUserInput);
+  const digest = digestText(curText);
   return out(withTurnLock(conversationId, () => {
     const turn = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!turn.nextEligible || turn.digest !== digest || turn.lastNextStepAt < 0 ||
         !(last.step_index >= turn.lastNextStepAt)) return {};
     const user = rows.findLast(isExplicitUserInput);
-    if (user && (turn.stepNum != null ? turn.stepNum !== user.step_index : !sameUserMessage(user, extractUserText(payload.lastUserInput)))) return {};
-    if (turn.requestedAt != null) return {};
+    if (user && (turn.stepNum != null ? turn.stepNum !== user.step_index : !sameUserMessage(user, curText))) return {};
+    if (turn.requestedAt != null || turn.suggestionGivenAt != null) return {};
+    const turnStartStep = turnStartStepOf(turn);
+    const scanRows = stopRowsForTurn(transcriptPath, rows, turnStartStep);
+    const scanUserIdx = scanRows.findLastIndex(isExplicitUserInput);
+    if (scanUserIdx >= 0 && !user) {
+      const scanUser = scanRows[scanUserIdx];
+      if (turn.stepNum != null ? turn.stepNum !== scanUser.step_index : !sameUserMessage(scanUser, curText)) return {};
+    }
+    const priorSuggestionStep = (scanUserIdx >= 0 || turnStartStep != null)
+      ? findSuggestionStepInRows(
+          scanRows.slice(0, -1),
+          scanUserIdx >= 0 ? scanUserIdx + 1 : 0,
+          scanUserIdx >= 0 ? null : turnStartStep,
+          createFullRowResolver(transcriptPath)
+        )
+      : null;
+    if (priorSuggestionStep != null) {
+      atomicWrite(file, JSON.stringify({ ...turn, suggestionGivenAt: priorSuggestionStep }));
+      return {};
+    }
     atomicWrite(file, JSON.stringify({ ...turn, requestedAt: last.step_index }));
     return { decision: 'continue', reason };
   }, {}));

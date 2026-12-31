@@ -366,6 +366,12 @@ function hasSuggestion(text) {
   });
 }
 
+function hasValidSuggestion(reply) {
+  const text = stripCodeFences(reply);
+  if (!text || /^(?:SKIP|REWRITE)$/.test(text) || looksLikeOptimizedPrompt(text) || /^(?:\{[\s\S]*\}|\[[\s\S]*\])$/.test(text)) return false;
+  return hasSuggestion(text);
+}
+
 const PLUGIN_FOOTER_HEAD_RE = /^(?:[-*]\s+)?(?:\*\*)?(?:Ponytail(?:\s*(?:说明|备注|note|notes|summary))?|Lmemory\s*(?:近期)?对话沉淀(?:提示|更新))(?:\*\*)?\s*[:：]/i;
 
 function stripTrailingPluginFooters(text) {
@@ -436,5 +442,5 @@ function nextReason(reply) {
 module.exports = {
   BYPASS_PREFIX_RE, CONTROL_CMD_RE, isControlCommand, isConfigArg, parseReframeArg, atomicWrite, readModeFile, writeConfig, maybePruneStateDir,
   OMIT_NEXT_RE, shouldOmitNext, isSkillMetaRequest, isOptimizeOnly, looksLikeOptimizedPrompt, unwrapHarnessPrompt, gateInstruction,
-  nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason,
+  nextStepInstruction, composeInstruction, pendingReplyInstruction, nextReason, hasValidSuggestion,
 };
